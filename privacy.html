@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="CurvePlot desktop application privacy policy in English and Simplified Chinese.">
+  <meta name="referrer" content="no-referrer">
+  <title>CurvePlot Privacy Policy</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #fff;
+      --background: #f8fafc;
+      --ink: #1d2838;
+      --muted: #4e6175;
+      --line: #e1e8f0;
+      --blue: #226db1;
+      --tint: #eaf3fd;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: var(--background); color: var(--ink); line-height: 1.65; font-size: 1rem; }
+    a { color: #175b98; text-underline-offset: .2em; }
+    a:hover { color: #103f6c; }
+    a:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; border-radius: .18rem; }
+    .shell { width: min(72rem, calc(100% - 3rem)); margin-inline: auto; }
+    .top { background: var(--paper); border-bottom: 1px solid var(--line); }
+    .top-inner, .footer-inner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem 1rem; min-height: 4.25rem; }
+    .brand { color: var(--ink); font-size: 1.25rem; font-weight: 700; letter-spacing: -.025em; text-decoration: none; }
+    .languages { display: flex; gap: .25rem; border: 1px solid var(--line); border-radius: .6rem; padding: .18rem; }
+    .languages a { display: inline-block; padding: .3rem .65rem; border-radius: .42rem; text-decoration: none; font-size: .9rem; font-weight: 600; }
+    .languages a:hover { background: var(--tint); }
+    .intro { max-width: 58rem; margin-block: 2.7rem 2.2rem; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(2rem, 5.2vw, 3.35rem); line-height: 1.16; letter-spacing: -.04em; text-wrap: balance; }
+    .subtitle { margin-top: .45rem; color: var(--muted); font-size: clamp(1.08rem, 2.4vw, 1.37rem); font-weight: 600; }
+    .date { margin: 1rem 0 0; color: var(--muted); font-size: .9rem; }
+    .date span { display: inline-block; }
+    .date span + span { margin-inline-start: .7rem; }
+    .edition { background: var(--paper); border: 1px solid var(--line); border-radius: 1rem; padding: clamp(1rem, 2vw, 1.9rem); margin-bottom: 2rem; }
+    .edition-header { padding-bottom: .85rem; border-bottom: 1px solid var(--line); }
+    .edition-header span { color: var(--blue); font-weight: 650; font-size: .9rem; }
+    .edition-header h2 { margin-top: .25rem; font-size: clamp(1.45rem, 3vw, 2rem); line-height: 1.3; letter-spacing: -.02em; }
+    .edition-grid { display: grid; grid-template-columns: minmax(12rem, 14rem) minmax(0, 1fr); gap: clamp(1.2rem, 4vw, 3.75rem); }
+    .toc { align-self: start; position: sticky; top: 1rem; padding-top: 1.1rem; font-size: .95rem; }
+    .toc p { color: var(--muted); font-size: .9rem; font-weight: 700; margin-bottom: .45rem; }
+    .toc ul { list-style: none; padding: 0; margin: 0; }
+    .toc a { display: block; padding: .28rem .35rem; margin-left: -.35rem; border-radius: .28rem; text-decoration: none; }
+    .toc a:hover { background: var(--tint); text-decoration: underline; }
+    .policy { max-width: 48rem; min-width: 0; }
+    section { padding-block: 1.3rem; scroll-margin-top: 1rem; }
+    section + section { border-top: 1px solid var(--line); }
+    section:last-child { padding-bottom: .3rem; }
+    section h3 { font-size: 1.18rem; line-height: 1.35; margin-bottom: .6rem; }
+    section p + p { margin-top: .65rem; }
+    section ul { margin: 0; padding-left: 1.25em; }
+    section li + li { margin-top: .55rem; }
+    .policy a, .policy code { overflow-wrap: anywhere; }
+    code { padding: .08em .27em; background: #eef3f8; border-radius: .22rem; font-size: .9em; }
+    footer { border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
+    footer a { font-weight: 600; }
+    .skip { position: absolute; z-index: 2; top: .5rem; left: .5rem; padding: .4rem .65rem; background: var(--paper); }
+    .skip:not(:focus) { clip-path: inset(50%); }
+    @media (max-width: 48rem) {
+      .shell { width: calc(100% - 2rem); }
+      .intro { margin-block: 1.8rem 1.4rem; }
+      .edition-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+      .toc { position: static; border-bottom: 1px solid var(--line); padding-block: .8rem; }
+      .toc ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .05rem .85rem; }
+    }
+    @media (max-width: 22rem) {
+      .toc ul { grid-template-columns: minmax(0, 1fr); }
+      .date span { display: block; }
+      .date span + span { margin-inline-start: 0; }
+    }
+    @media print {
+      body { background: #fff; font-size: 11pt; }
+      .shell { width: 100%; }
+      .top, .toc, footer, .skip { display: none; }
+      .intro { margin-block: 0 1rem; }
+      .edition { border: 0; padding: 0; }
+      .edition-grid { display: block; }
+      .edition + .edition { break-before: page; }
+      h2, h3 { break-after: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to policy</a>
+  <header class="top" id="top">
+    <div class="shell top-inner">
+      <a class="brand" href="index.html">CurvePlot</a>
+      <nav class="languages" aria-label="Policy language">
+        <a href="#en" lang="en">English</a>
+        <a href="#zh" lang="zh-Hans">简体中文</a>
+      </nav>
+    </div>
+  </header>
+  <main class="shell" id="main">
+    <header class="intro">
+      <h1>CurvePlot Privacy Policy</h1>
+      <p class="subtitle" lang="zh-Hans">CurvePlot 隐私政策</p>
+      <p class="date">
+        <span>Effective date <time datetime="2026-11-23">November 23, 2026</time></span>
+        <span lang="zh-Hans">生效日期 <time datetime="2026-11-23">2026 年 11 月 23 日</time></span>
+      </p>
+    </header>
+    <article class="edition" id="en" lang="en" aria-labelledby="en-title">
+  <header class="edition-header"><span>English</span><h2 id="en-title">Privacy Policy</h2></header>
+  <div class="edition-grid">
+    <nav class="toc" aria-label="On this page">
+      <p>On this page</p>
+      <ul>
+        <li><a href="#en-introduction">Introduction</a></li>
+<li><a href="#en-information">Information we process</a></li>
+<li><a href="#en-local-processing">Local data processing</a></li>
+<li><a href="#en-ai">AI integration and MCP</a></li>
+<li><a href="#en-diagnostics">Crash reports and diagnostics</a></li>
+<li><a href="#en-network">Network connections and updates</a></li>
+<li><a href="#en-storage">Data storage and security</a></li>
+<li><a href="#en-third-parties">Third-party services</a></li>
+<li><a href="#en-choices">User choices and data control</a></li>
+<li><a href="#en-policy-updates">Policy updates</a></li>
+<li><a href="#en-contact">Contact us</a></li>
+      </ul>
+    </nav>
+    <div class="policy">
+      <section id="en-introduction" aria-labelledby="en-introduction-title">
+  <h3 id="en-introduction-title">Introduction</h3>
+  <p>CurvePlot (also known as <strong>Curve</strong> or <strong>Curve - 绘弦</strong>) is a desktop application for scientific plotting, data processing, curve fitting and managing editable <code>.cur</code> projects. This policy describes how the application and its optional AI integration handle information.</p>
+</section>
+<section id="en-information" aria-labelledby="en-information-title">
+  <h3 id="en-information-title">Information we process</h3>
+  <p>The app reads datasets, project files and images that you choose to open, import or insert. Information may include values, text, column names, units and annotations, as well as any personal information you have included in those files.</p><p>CurvePlot stores preferences, recent file paths and diagnostic logs locally on your device. The app does not include third-party analytics or advertising SDKs, and does not automatically upload usage telemetry to the developer.</p>
+</section>
+<section id="en-local-processing" aria-labelledby="en-local-processing-title">
+  <h3 id="en-local-processing-title">Local data processing</h3>
+  <p>Import, plotting, fitting and data processing run on your device. Saving an editable project or exporting its results writes files to the destination you choose. CurvePlot does not automatically send these files to the developer.</p><p>When automatic recovery is enabled, the app can save local copies of changed projects, including worksheets and results. You can view and manage those copies in <strong>Settings › Auto-save and Recovery</strong>.</p>
+</section>
+<section id="en-ai" aria-labelledby="en-ai-title">
+  <h3 id="en-ai-title">AI integration and MCP</h3>
+  <p>CurvePlot’s optional MCP service runs on your device and communicates with Codex, DeepSeek, Workbuddy or another compatible client through local standard input and output (<code>stdio</code>). The service can read supported files and create, modify or export local projects in response to tool calls. File access follows the operating system’s permissions. The one-click setup accepts paths to supported files that your account can access. A directory-restricted configuration is also available.</p><p>Tool responses can contain file names and paths, worksheet and column names, samples of header text, summaries, computed results and rendered chart previews. When you use a cloud-enabled AI client, your prompts, files or tool responses may be sent to the provider for model processing. The provider’s terms and your account settings determine its use and retention of that information.</p><p>Curve MCP does not store your chat transcript or directly upload your files to an AI provider. Its local performance log records tool names, timestamps, outcomes and timings.</p>
+</section>
+<section id="en-diagnostics" aria-labelledby="en-diagnostics-title">
+  <h3 id="en-diagnostics-title">Crash reports and diagnostics</h3>
+  <p>CurvePlot stores crash and navigation logs locally on your device (for example, in your local application data directory on Windows or <code>~/Library/Logs/Curve</code> on macOS). Crash logs can contain timestamps, process IDs, stack traces, file paths and exception messages. Navigation logs record certain interface or diagnostic events. These logs remain on your device and are not automatically uploaded to the developer.</p><p>You can view logs or open their folder under <strong>Settings › Local Diagnostic Logs</strong> and remove files you no longer need. On Windows, the operating system may separately report errors to Microsoft according to your Windows diagnostic settings. <a href="https://learn.microsoft.com/en-us/windows/win32/wer/">Windows Error Reporting</a></p>
+</section>
+<section id="en-network" aria-labelledby="en-network-title">
+  <h3 id="en-network-title">Network connections and updates</h3>
+  <p>CurvePlot does not automatically check GitHub for updates and does not initiate background network requests to check for updates or contact developer servers. For the Microsoft Store version, application acquisition, installation and updates are managed by the Microsoft Store according to your Windows and Microsoft Store settings.</p><p>Core plotting, data processing and project management run entirely offline on your device. Network connections occur only when you explicitly open external links in your browser (such as the project website or GitHub issue tracker) or if you connect a third-party cloud-enabled AI client to CurvePlot’s local MCP service.</p>
+</section>
+<section id="en-storage" aria-labelledby="en-storage-title">
+  <h3 id="en-storage-title">Data storage and security</h3>
+  <p>Projects, exports, preferences, recovery snapshots, temporary working files and logs can be stored on your device. A recovery snapshot may contain the full project. CurvePlot does not encrypt project and export files itself. Access depends on where you save them, operating-system permissions and any device encryption or sync service you use.</p><p>You control how long you keep your saved files. Recovery settings control automatic snapshots. Diagnostic logs are rotated locally and can be deleted manually.</p>
+</section>
+<section id="en-third-parties" aria-labelledby="en-third-parties-title">
+  <h3 id="en-third-parties-title">Third-party services</h3>
+  <ul><li><strong>AI providers.</strong> If you choose to connect an AI client (such as Codex, DeepSeek, Workbuddy or another compatible client), the AI service provider you use handles prompts, files or tool results submitted by that client under its own privacy policy and the terms applicable to your account.</li><li><strong>Microsoft.</strong> Windows diagnostics and Microsoft Store acquisition, delivery and updates are platform services governed by Microsoft’s privacy statement. <a href="https://www.microsoft.com/en-us/privacy/privacystatement">Microsoft privacy statement</a></li><li><strong>GitHub.</strong> GitHub hosts the project website, downloadable releases and issue tracker, and handles requests only when you choose to visit those web pages in your browser. CurvePlot itself does not automatically contact GitHub. This policy page itself contains no third-party analytics or advertising scripts. <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub privacy statement</a></li></ul>
+</section>
+<section id="en-choices" aria-labelledby="en-choices-title">
+  <h3 id="en-choices-title">User choices and data control</h3>
+  <ul><li>Choose the files you open and the destinations you save to. Use the file manager to access or delete your files, recovery copies and logs.</li><li>Adjust automatic recovery in the app’s settings. Keep the AI connection disabled, remove the Curve MCP registration, or limit file access to selected directories when configuring it.</li><li>Use the controls provided by your AI service and Microsoft account for data those services process.</li></ul>
+</section>
+<section id="en-policy-updates" aria-labelledby="en-policy-updates-title">
+  <h3 id="en-policy-updates-title">Policy updates</h3>
+  <p>We may update this privacy policy when CurvePlot’s features or data handling practices change. The effective date at the top of this page indicates when the policy was last revised.</p>
+</section>
+<section id="en-contact" aria-labelledby="en-contact-title">
+  <h3 id="en-contact-title">Contact us</h3>
+  <p>For privacy questions or requests, please contact the developer by email at <a href="mailto:NolinReid@outlook.com">NolinReid@outlook.com</a>.</p><p>For general, non-sensitive feedback, you may also reach the project maintainer through the public GitHub issue tracker. Please keep research data, personal information and complete logs out of public posts. <a href="https://github.com/NolinReid1999/CurvePlot/issues">CurvePlot on GitHub</a></p>
+</section>
+    </div>
+  </div>
+</article>
+    <article class="edition" id="zh" lang="zh-Hans" aria-labelledby="zh-title">
+  <header class="edition-header"><span>简体中文</span><h2 id="zh-title">隐私政策</h2></header>
+  <div class="edition-grid">
+    <nav class="toc" aria-label="本页目录">
+      <p>本页目录</p>
+      <ul>
+        <li><a href="#zh-introduction">简介</a></li>
+<li><a href="#zh-information">我们处理的信息</a></li>
+<li><a href="#zh-local-processing">本地数据处理</a></li>
+<li><a href="#zh-ai">AI 集成与 MCP</a></li>
+<li><a href="#zh-diagnostics">崩溃报告与诊断信息</a></li>
+<li><a href="#zh-network">网络连接与软件更新</a></li>
+<li><a href="#zh-storage">数据存储与安全</a></li>
+<li><a href="#zh-third-parties">第三方服务</a></li>
+<li><a href="#zh-choices">用户选择与数据控制</a></li>
+<li><a href="#zh-policy-updates">政策更新</a></li>
+<li><a href="#zh-contact">联系方式</a></li>
+      </ul>
+    </nav>
+    <div class="policy">
+      <section id="zh-introduction" aria-labelledby="zh-introduction-title">
+  <h3 id="zh-introduction-title">简介</h3>
+  <p>CurvePlot（亦称 <strong>Curve</strong> 或 <strong>Curve - 绘弦</strong>）是一款用于科研绘图、数据处理、曲线拟合和管理可编辑 <code>.cur</code> 工程的桌面软件。本政策说明软件及其可选 AI 集成如何处理信息。</p>
+</section>
+<section id="zh-information" aria-labelledby="zh-information-title">
+  <h3 id="zh-information-title">我们处理的信息</h3>
+  <p>软件读取你选择打开、导入或插入的数据表、工程和图片。处理内容可能包含数值、文本、列名、单位、标注，以及你在这些文件中包含的个人信息。</p><p>CurvePlot 仅在你的设备本地保存偏好设置、近期文件路径和诊断日志。软件未集成第三方统计或广告 SDK，也不会向开发者自动上传使用统计数据。</p>
+</section>
+<section id="zh-local-processing" aria-labelledby="zh-local-processing-title">
+  <h3 id="zh-local-processing-title">本地数据处理</h3>
+  <p>导入、绘图、拟合和数据处理在你的设备上运行。保存可编辑工程或导出结果时，文件会写入你选择的位置。CurvePlot 不会自动将这些文件发送给开发者。</p><p>开启自动恢复后，软件可在本地保存已修改工程的副本，其中可能包含工作表和结果。你可以在<strong>设置 › 自动保存与恢复</strong>中查看和管理副本。</p>
+</section>
+<section id="zh-ai" aria-labelledby="zh-ai-title">
+  <h3 id="zh-ai-title">AI 集成与 MCP</h3>
+  <p>CurvePlot 的可选 MCP 服务在你的设备上运行，通过本机标准输入输出（<code>stdio</code>）与 Codex、DeepSeek、Workbuddy 或其他兼容客户端通信。服务根据工具调用读取受支持的文件，并在本地创建、修改或导出工程。文件访问遵循操作系统的权限。一键配置允许按路径访问当前账户有权读取的受支持文件，也支持将读取范围限制在指定目录。</p><p>工具返回结果可能包含文件名和路径、工作表名和列名、部分表头文本、数据摘要、计算结果及绘图预览。使用带云服务的 AI 客户端时，提示词、文件或工具返回结果可能发送给服务提供商用于模型处理。该服务如何使用和保留这些信息取决于其条款及你的账户设置。</p><p>Curve MCP 不保存聊天记录，也不会直接将文件上传给 AI 服务提供商。它的本地性能日志记录工具名、时间、执行状态和耗时。</p>
+</section>
+<section id="zh-diagnostics" aria-labelledby="zh-diagnostics-title">
+  <h3 id="zh-diagnostics-title">崩溃报告与诊断信息</h3>
+  <p>CurvePlot 仅在你的设备本地保存崩溃日志和导航日志（例如 Windows 上的本地应用数据目录或 macOS 上的 <code>~/Library/Logs/Curve</code>）。崩溃日志可能包含时间、进程号、堆栈、文件路径和异常消息；导航日志记录部分界面或诊断事件。这些日志仅保留在你的本机，不会自动上传给开发者。</p><p>你可以通过<strong>设置 › 本地诊断日志</strong>查看日志或打开所在目录，并删除不再需要的文件。在 Windows 上，操作系统也可能会依据你的系统诊断设置另行向 Microsoft 报告错误。<a href="https://learn.microsoft.com/en-us/windows/win32/wer/">Windows 错误报告</a></p>
+</section>
+<section id="zh-network" aria-labelledby="zh-network-title">
+  <h3 id="zh-network-title">网络连接与软件更新</h3>
+  <p>CurvePlot 不会通过 GitHub 自动检查更新，也不会在后台发起更新检查请求或主动连接开发者服务器。对于 Microsoft Store 版本，软件的获取、安装与更新由 Microsoft Store 依据你的 Windows 及应用商店设置统一管理。</p><p>软件的核心绘图、数据处理和工程管理功能均可在本地完全离线运行。仅当你主动在浏览器中打开外部链接（如项目官网或 GitHub 问题反馈页面），或自行配置支持云端服务的第三方 AI 客户端连接本地 MCP 服务时，才会产生相应的网络通信。</p>
+</section>
+<section id="zh-storage" aria-labelledby="zh-storage-title">
+  <h3 id="zh-storage-title">数据存储与安全</h3>
+  <p>工程、导出文件、偏好、恢复快照、临时工作文件和日志均可保存在你的设备上。恢复快照可能包含完整工程。CurvePlot 本身不对工程文件和导出文件加密，文件访问取决于保存位置、操作系统权限，以及你使用的设备加密或同步服务。</p><p>已保存文件由你决定保留多久。自动快照由恢复设置管理。诊断日志在本机轮换，也可以手动删除。</p>
+</section>
+<section id="zh-third-parties" aria-labelledby="zh-third-parties-title">
+  <h3 id="zh-third-parties-title">第三方服务</h3>
+  <ul><li><strong>AI 服务提供商。</strong> 如果你选择连接 AI 客户端（例如 Codex、DeepSeek、Workbuddy 或其他兼容客户端），你所选用的 AI 服务提供商将依据其自身的隐私政策以及适用于你账户的条款，处理通过该客户端提交的提示词、文件或工具结果。</li><li><strong>Microsoft。</strong> Windows 诊断以及 Microsoft Store 的获取、分发与更新属于平台服务，受 Microsoft 隐私声明约束。<a href="https://www.microsoft.com/en-us/privacy/privacystatement">Microsoft 隐私声明</a></li><li><strong>GitHub。</strong> GitHub 托管项目官网、发布页和问题反馈平台，仅在你主动通过浏览器访问相关网页时处理请求；CurvePlot 应用本身不会自动向 GitHub 发送请求。本隐私政策页面未嵌入第三方统计或广告脚本。<a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub 隐私声明</a></li></ul>
+</section>
+<section id="zh-choices" aria-labelledby="zh-choices-title">
+  <h3 id="zh-choices-title">用户选择与数据控制</h3>
+  <ul><li>自行选择打开的文件和保存位置，并通过文件管理器访问或删除文件、恢复副本和日志。</li><li>在设置中调整自动恢复。你可以停用 AI 接入、移除 Curve MCP 注册，或在配置 MCP 时限定读取目录。</li><li>对于 AI 服务和 Microsoft 处理的数据，请使用相应服务或账户提供的数据控制功能。</li></ul>
+</section>
+<section id="zh-policy-updates" aria-labelledby="zh-policy-updates-title">
+  <h3 id="zh-policy-updates-title">政策更新</h3>
+  <p>当 CurvePlot 的功能或数据处理方式发生变化时，我们可能会更新本隐私政策。本页顶部的生效日期标明了政策的最近一次修订时间。</p>
+</section>
+<section id="zh-contact" aria-labelledby="zh-contact-title">
+  <h3 id="zh-contact-title">联系方式</h3>
+  <p>如有任何隐私相关问题或请求，请通过电子邮件联系开发者：<a href="mailto:NolinReid@outlook.com">NolinReid@outlook.com</a>。</p><p>一般性的非敏感反馈，也可通过公开的 GitHub 问题区联系项目维护者。请避免在公开帖子中上传科研数据、个人信息或完整日志。<a href="https://github.com/NolinReid1999/CurvePlot/issues">CurvePlot 项目反馈</a></p>
+</section>
+    </div>
+  </div>
+</article>
+  </main>
+  <footer>
+    <div class="shell footer-inner">
+      <a href="index.html">CurvePlot homepage <span lang="zh-Hans">官网首页</span></a>
+      <a href="#top">Back to top <span lang="zh-Hans">返回顶部</span></a>
+    </div>
+  </footer>
+</body>
+</html>
