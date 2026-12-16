@@ -5,6 +5,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from PySide6 import QtCore, QtWidgets
+import shiboken6
 
 from tailor.spreadsheet_model import Edit
 
@@ -50,22 +51,33 @@ def root(plot):
     return parent
 
 
+def action_document(doc):
+    active = getattr(doc, '_active_document', None)
+    if active is not None and shiboken6.isValid(active) and not getattr(active, '_graph_disposed', False):
+        return active
+    return doc
+
+
 def target(doc):
-    import shiboken6
     if doc is None or not shiboken6.isValid(doc) or getattr(doc, '_graph_disposed', False):
         return None
     tabs = getattr(doc, 'property_tabs', None)
     if tabs is not None and not shiboken6.isValid(tabs):
         return None
     if not hasattr(doc, "presentation"):
-        return ("columns", None) if doc.column_preferences.columns() else None
+        if not hasattr(doc, "column_preferences") or not doc.selection.hasSelection():
+            return None
+        return ("rows" if doc.selects_rows() else "columns", None)
     if not all(hasattr(doc,name) for name in ("annotations","text_selection","curve_selection")):
         return None
+    measurement = getattr(doc, "measurements", None)
+    if measurement is not None and measurement.selected:
+        return "measurement", measurement.selected
     if doc.annotations.current():
         return "annotation", doc.annotations.selected
     key = doc.text_selection.key
     if key:
-        if key.startswith("legend-text:"):
+        if key.startswith(("legend-text:", "legend-sample:", "legend-row:")):
             return "legend-row", key.split(":", 1)[1]
         if key.startswith("legend"):
             return "legend", None
@@ -73,9 +85,17 @@ def target(doc):
             return "axis", key.split("_", 1)[0]
         if key.endswith('_factor'):
             return 'axis-factor', key.split('_',1)[0]
+        if key.startswith('axis:') or key.endswith('_ticks'):
+            return None
     drawn = getattr(doc, "_selected_drawn_key", None)
     if drawn:
         return "drawn", drawn
+    selection = doc.curve_selection
+    if selection.current is not None:
+        source = selection.current
+        info = doc.model._plots.get(source) if doc.presentation.multi else None
+        if (info.visible if info is not None else source is doc and doc.curve_style.visible):
+            return "curve", source
     processing = getattr(doc, 'processing_controls', None)
     if processing is not None and doc.property_tabs.currentWidget() is processing:
         selected = getattr(processing, 'selected_result', None)
@@ -86,18 +106,14 @@ def target(doc):
     pref=getattr(getattr(doc,'preferences',None),'curve_target',('none',None))
     if pref[0]=='legend_all':return 'legend',None
     if pref[0]=='legend' and pref[1] is not None:return 'legend-row',pref[1]
-    selection = doc.curve_selection
-    if selection.current is not None:
-        return "curve", selection.current
     if (
         hasattr(doc, "fit_actions")
         and doc.fit_actions.current() is not None
         and (doc.property_tabs.currentWidget() is doc.fit_actions.page or hasattr(doc,'_fit_host'))
     ):
         return "fit", doc.fit_actions.current()["id"]
-    base = root(doc)
-    collection = getattr(getattr(base, "extras", None), "collection", None)
-    if collection and collection.current():
+    collection = getattr(getattr(doc, "extras", None), "collection", None)
+    if root(doc) is doc and collection and collection.current():
         return "inset", collection.selected
     return None
 
@@ -144,29 +160,88 @@ def factor_visible(doc,key,visible,deleted=False):
     saved=copy.deepcopy(before[1]);text=before[0]
     if visible:text=saved.pop(key,text)
     else:
-        if not deleted:saved[key]=text
+        if deleted:saved.pop(key,None)
+        elif text:saved[key]=text
         text=''
     after=(text,saved)
     def restore(plot,state):
         plot.presentation.axes[key]['factor_text']=state[0]
         plot.presentation.extra_settings['hidden_factors']=copy.deepcopy(state[1])
+        if not state[0] and plot.text_selection.key == key + '_factor':
+            plot.text_selection.select(None)
         plot.presentation.apply_axes()
     restore(doc,after)
     record_view_edit(doc,'显示轴端倍率' if visible else '删除轴端倍率' if deleted else '隐藏轴端倍率',before,after,restore)
 
 
+def axis_title_visible(doc, key, visible, deleted=False):
+    from tailor.text_style_controls import record_view_edit
+
+    old_hidden = list(doc.presentation.extra_settings.get('hidden_axis_titles', []))
+    before = (doc.presentation.axes[key]['title_visible'], old_hidden)
+    hidden = set(old_hidden)
+    if visible or deleted:
+        hidden.discard(key)
+    else:
+        hidden.add(key)
+    after = (visible, sorted(hidden))
+
+    def restore(plot, state):
+        plot.presentation.axes[key]['title_visible'] = state[0]
+        plot.presentation.extra_settings['hidden_axis_titles'] = list(state[1])
+        if not state[0] and plot.text_selection.key == key + '_label':
+            plot.text_selection.select(None)
+        plot.presentation.apply_axes()
+        plot.axis_controls.sync()
+
+    restore(doc, after)
+    label = '删除轴标题' if deleted else '显示轴标题' if visible else '隐藏轴标题'
+    record_view_edit(doc, label, before, after, restore)
+
+
+def inset_curve_key(plot, source):
+    return str(source.id) if plot.presentation.multi else 'data'
+
+
+def apply_inset_curve_visibility(plot):
+    from tailor.document_names import sources
+
+    settings = plot.presentation.extra_settings
+    overrides = settings.get('inset_curve_visibility', {})
+    if not overrides:
+        return
+    deleted = set(settings.get('deleted_curves', ()))
+    for source in sources(plot):
+        state = overrides.get(inset_curve_key(plot, source))
+        if state not in ('hidden', 'deleted'):
+            continue
+        if plot.presentation.multi:
+            plot.model.get_plot_info(source).visible = False
+        else:
+            plot.curve_style = replace(plot.curve_style, visible=False)
+        if state == 'deleted':
+            deleted.add(source.id)
+    settings['deleted_curves'] = sorted(deleted)
+
+
 def curve_visible(doc, source, visible, deleted=False):
     from tailor.text_style_controls import record_view_edit
 
+    settings = doc.presentation.extra_settings
+    local = dict(settings.get('inset_curve_visibility', {})) if root(doc) is not doc else None
     before = (
-        copy.deepcopy(doc.presentation.extra_settings.get("deleted_curves", [])),
+        copy.deepcopy(settings.get("deleted_curves", [])),
         source.curve_style.visible
         if not doc.presentation.multi
         else doc.model.get_plot_info(source).visible,
+        local,
     )
 
     def restore(plot, state):
-        plot.presentation.extra_settings["deleted_curves"] = copy.deepcopy(state[0])
+        cfg = plot.presentation.extra_settings
+        cfg["deleted_curves"] = list(state[0])
+        if state[2] is not None:
+            cfg['inset_curve_visibility'] = dict(state[2])
         if plot.presentation.multi:
             plot.model.get_plot_info(source).visible = state[1]
             plot.draw_plot()
@@ -174,6 +249,8 @@ def curve_visible(doc, source, visible, deleted=False):
             plot.apply_curve_style(
                 replace(plot.curve_style, visible=state[1]), dirty=False
             )
+        if not state[1] and plot.curve_selection.current is source:
+            plot.curve_selection.clear()
         from tailor.choice_catalog import refresh_object_choices
         refresh_object_choices(plot)
 
@@ -182,7 +259,14 @@ def curve_visible(doc, source, visible, deleted=False):
         deleted_ids.remove(source.id)
     if deleted and source.id not in deleted_ids:
         deleted_ids.append(source.id)
-    after = (deleted_ids, visible)
+    if local is not None:
+        local = dict(local)
+        key = inset_curve_key(doc, source)
+        if visible:
+            local.pop(key, None)
+        else:
+            local[key] = 'deleted' if deleted else 'hidden'
+    after = (deleted_ids, visible, local)
     restore(doc, after)
     record_view_edit(
         doc,
@@ -191,6 +275,15 @@ def curve_visible(doc, source, visible, deleted=False):
         after,
         restore,
     )
+
+
+def rollback(model, previous_edits):
+    previous = {id(edit) for edit in previous_edits}
+    while model._cursor and id(model._history[model._cursor - 1]) not in previous:
+        cursor = model._cursor
+        model.undo()
+        if model._cursor == cursor:
+            break
 
 
 def combine(model, start, label):
@@ -202,20 +295,8 @@ def combine(model, start, label):
     if len(edits) < 2:
         return
 
-    def backward():
-        for edit in reversed(edits):
-            if edit.backward() is False:
-                return False
-        return True
-
-    def forward():
-        for edit in edits:
-            if edit.forward() is False:
-                return False
-        return True
-
     model._history[start : model._cursor] = [
-        Edit(label, backward, forward, sum(e.size for e in edits))
+        Edit.combine(label, edits)
     ]
     model._cursor = start + 1
     model.historyChanged.emit()
@@ -224,11 +305,20 @@ def combine(model, start, label):
 def remove_column_graphs(owner, sheet, keys):
     from tailor.document_names import delete, sources
 
+    if not keys:
+        return
+    def advanced_uses(graph):
+        cfg = getattr(getattr(graph, "advanced_view", None), "cfg", {})
+        refs = [*cfg.get("refs", ()), *cfg.get("xyz", ())]
+        for node in cfg.get("nodes", ()):
+            refs.extend(node.get("refs", ()))
+        return any(ref and ref[0] == sheet.id and ref[1] in keys for ref in refs)
+
     tabs = owner.ui.tabWidget
     affected = [
         tabs.widget(i)
         for i in range(tabs.count())
-        if any(
+        if advanced_uses(tabs.widget(i)) or any(
             s.data_sheet is sheet
             and any(
                 k in keys
@@ -245,7 +335,7 @@ def remove_column_graphs(owner, sheet, keys):
     for graph in affected:
         if tabs.indexOf(graph) < 0:
             continue
-        if graph.presentation.multi:
+        if graph.presentation.multi and not advanced_uses(graph):
             before = dict(graph.model._plots)
             after = {source: info for source, info in before.items()
                      if not (source.data_sheet is sheet and any(k in keys for k in
@@ -290,6 +380,11 @@ def legend_visible(doc, key, visible, deleted=False):
     after[field] = sorted(values)
     def restore(plot, cfg):
         plot.presentation.legend = copy.deepcopy(cfg)
+        if key in cfg.get('hidden_entries', ()) or key in cfg.get('deleted_entries', ()):
+            if plot.text_selection.key in ('legend-text:' + key, 'legend-sample:' + key, 'legend-row:' + key):
+                plot.text_selection.select(None)
+            if plot.preferences.curve_target == ('legend', key):
+                plot.preferences.clear_curve_target()
         plot.presentation.apply_legend()
         plot.legend_controls.sync()
         from tailor.choice_catalog import refresh_object_choices
@@ -303,6 +398,8 @@ def remove(doc, chosen=None, delete_data=None):
     if chosen is None:
         return
     kind, key = chosen
+    if kind == "measurement":
+        return doc.measurements.change_reference(*key, delete=True, visible=False)
     if kind == 'axis-factor':
         return factor_visible(doc, key, False, deleted=True)
     if kind == 'curves-all':
@@ -315,6 +412,8 @@ def remove(doc, chosen=None, delete_data=None):
             return delete_processing(SimpleNamespace(owner=doc.main_window,
                 record=record, record_id=key))
         return
+    if kind == "rows":
+        return doc.remove_selected_row(any_cells=True)
     if kind == "columns":
         doc.column_preferences.delete_columns()
         return
@@ -338,10 +437,10 @@ def remove(doc, chosen=None, delete_data=None):
         drawn_visible(doc, key, False, True)
         return
     if kind == "annotation":
-        doc.annotations.delete()
+        doc.annotations.delete(key=key)
         return
     if kind == "inset":
-        root(doc).extras.collection.delete_entry()
+        root(doc).extras.collection.delete_entry(key=key)
         return
     if kind == "fit":
         from tailor.result_pages import delete_fit
@@ -356,26 +455,17 @@ def remove(doc, chosen=None, delete_data=None):
         change_legend(doc, False, deleted=True)
         return
     if kind == "axis":
-        from tailor.text_style_controls import record_view_edit
-
-        old = doc.presentation.axes[key]["title_visible"]
-
-        def restore(plot, value):
-            plot.presentation.axes[key]["title_visible"] = value
-            plot.presentation.apply_axes()
-
-        restore(doc, False)
-        record_view_edit(doc, "删除轴标题", old, False, restore)
-        return
+        return axis_title_visible(doc, key, False, deleted=True)
     if kind == "curve":
-        from tailor.result_pages import dependencies
-
         sheet = key.data_sheet
         model = sheet.model
         column = key.model.y_col
-        deps = dependencies(doc.main_window, {(sheet.id, column)}, skip_graph=key)
-        # The selected curve itself is being explicitly removed.
-        with_data = delete_data_choice(doc.main_window, deps, delete_data)
+        with_data = delete_data
+        if with_data is None:
+            from tailor.result_pages import dependencies
+
+            deps = dependencies(doc.main_window, {(sheet.id, column)}, skip_graph=key)
+            with_data = delete_data_choice(doc.main_window, deps)
         if with_data is None:
             return
         start = list(model._history[: model._cursor])
@@ -399,17 +489,25 @@ def hide(doc, chosen=None):
     if chosen is None:
         return
     kind, key = chosen
+    if kind == "measurement":
+        return doc.measurements.change_reference(*key, delete=False, visible=False)
     if kind == 'axis-factor':
         return factor_visible(doc,key,False)
+    if kind == 'axis':
+        return axis_title_visible(doc, key, False)
     if kind == 'curves-all':
         return bulk_curves(doc)
     if kind == 'processing-result':
         from tailor.processing_workflow import hide_selected
         return hide_selected(doc.processing_controls)
-    if kind == "columns":
+    if kind == "rows":
+        doc.hide_selected_rows(any_cells=True)
+    elif kind == "columns":
         doc.column_preferences.hide_columns()
     elif kind == "annotation":
-        doc.annotations.replace({**doc.annotations.current(), "visible": False})
+        record = doc.annotations.current(key)
+        if record is not None:
+            doc.annotations.replace({**record, "visible": False})
     elif kind == "inset":
         root(doc).extras.collection.set_hidden(key, True)
     elif kind == "fit":
@@ -478,6 +576,31 @@ def bulk_curves(doc, delete=False):
     combine(model, before, '删除全部曲线' if delete else '隐藏全部曲线')
 
 
+def hidden_graphs(owner):
+    from tailor.inset_collection import entries
+
+    seen = set()
+
+    def walk(plot):
+        if (plot is None or id(plot) in seen or not shiboken6.isValid(plot)
+                or getattr(plot, '_graph_disposed', False)
+                or getattr(plot, '_inspector_initializing', False)
+                or not hasattr(plot, 'curve_selection') or not hasattr(plot, 'annotations')):
+            return
+        seen.add(id(plot))
+        yield plot
+        native = getattr(getattr(plot, 'advanced_view', None), 'native', None)
+        if native is not None:
+            for child in native.live():
+                yield from walk(child)
+        for extra in entries(plot):
+            yield from walk(getattr(extra, 'inset_doc', None))
+
+    tabs = owner.ui.tabWidget
+    for index in range(tabs.count()):
+        yield from walk(tabs.widget(index))
+
+
 def hidden_items(doc, scope=None):
     """Each hidden selector uses the same canonical order as its visible list."""
     from tailor.choice_catalog import column_rank,curve_rank,object_rank,seed_objects
@@ -486,16 +609,23 @@ def hidden_items(doc, scope=None):
     from tailor.preference_pages import available_curves
     owner=doc.main_window
     result=[]
+    if scope is None and hasattr(doc, "hidden_row_items"):
+        result.extend(doc.hidden_row_items())
     if scope in (None,'columns'):
         for sheet in owner.get_data_sheets():
             for i,key in enumerate(sheet.model.columnLabels()):
                 if str(sheet.model.column_metadata(i).get('hidden','false')).lower()=='true':
                     result.append(('列 · '+display(sheet.model,key),lambda s=sheet,k=key:s.model.set_column_metadata(list(s.model.columnLabels()).index(k),hidden='false')))
-    graphs=[doc] if scope else [owner.ui.tabWidget.widget(i) for i in range(owner.ui.tabWidget.count())]
+    graphs=[doc] if scope else hidden_graphs(owner)
     for plot in graphs:
         if not hasattr(plot,'presentation'):continue
+        measurements = getattr(plot, "measurements", None)
+        if measurements is not None:
+            for kind in ("point", "line"):
+                if scope in (None, "measurement:" + kind):
+                    result.extend(measurements.hidden(kind))
         seed_objects(plot)
-        groups={name:[] for name in ('曲线','拟合','图例','标注','局部放大','轴端倍率')}
+        groups={name:[] for name in ('曲线','拟合','图例','标注','局部放大','轴端倍率','轴标题')}
         seen=set()
         def add(group,identity,title,callback,rank):
             if identity in seen:return
@@ -555,6 +685,11 @@ def hidden_items(doc, scope=None):
         if scope is None:
             for key in plot.presentation.extra_settings.get('hidden_factors',{}):
                 add('轴端倍率',('factor',key),key,lambda p=plot,k=key:factor_visible(p,k,True),object_rank(plot,'factor',key))
+            for rank, (key, label) in enumerate((('x', 'X 轴'), ('y', 'Y 轴'),
+                                                 ('top', '上 X 轴'), ('right', '右 Y 轴'))):
+                if (key in plot.presentation.extra_settings.get('hidden_axis_titles', ())
+                        and not plot.presentation.axes[key]['title_visible']):
+                    add('轴标题', ('axis', key), label, lambda p=plot,k=key: axis_title_visible(p,k,True), rank)
         for group,entries in groups.items():
             if not entries:continue
             if scope is None:result.append((plot.name+' · '+group,None))
@@ -567,7 +702,7 @@ def hidden_items(doc, scope=None):
 
 
 class InspectorMenu(QtWidgets.QFrame):
-    def __init__(self, parent, title, items):
+    def __init__(self, parent, title, items, *, refresh=None):
         super().__init__(parent)
         self.setObjectName("inspectorBody")
         self.setAutoFillBackground(True)
@@ -578,38 +713,54 @@ class InspectorMenu(QtWidgets.QFrame):
         back.clicked.connect(self.deleteLater)
         layout.addWidget(back)
         layout.addWidget(QtWidgets.QLabel(title))
-        scroll = QtWidgets.QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOn)
+        self.scroll = QtWidgets.QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOn)
+        self.refresh_items = refresh
+        layout.addWidget(self.scroll)
+        self.populate(items)
+        parent.installEventFilter(self)
+        self.show()
+        self.raise_()
+
+    def populate(self, items):
+        value = self.scroll.verticalScrollBar().value()
+        old = self.scroll.takeWidget()
+        if old is not None:
+            old.deleteLater()
         body = QtWidgets.QWidget()
         rows = QtWidgets.QVBoxLayout(body)
         for label, callback in items:
             if callback is None:
-                heading=QtWidgets.QLabel(label)
+                heading = QtWidgets.QLabel(label)
                 from tailor.popup_controls import style_section_label
                 style_section_label(heading)
-                font=heading.font();font.setBold(True);font.setUnderline(True);heading.setFont(font)
-                heading.setContentsMargins(8,6,8,6);rows.addWidget(heading)
+                font = heading.font()
+                font.setBold(True)
+                font.setUnderline(True)
+                heading.setFont(font)
+                heading.setContentsMargins(8, 6, 8, 6)
+                rows.addWidget(heading)
                 continue
             button = QtWidgets.QPushButton(label)
             button.setFixedHeight(34)
             button.setStyleSheet('QPushButton {text-align:left;padding:0 8px;}')
             button.setToolTip(label)
-            button.clicked.connect(
-                lambda checked=False, callback=callback: (
-                    self.deleteLater(),
-                    callback(),
-                )
-            )
+            button.clicked.connect(lambda checked=False, callback=callback: self.run_action(callback))
             rows.addWidget(button)
         if not items:
             rows.addWidget(QtWidgets.QLabel("暂无记录"))
         rows.addStretch()
-        scroll.setWidget(body)
-        layout.addWidget(scroll)
-        parent.installEventFilter(self)
-        self.show()
-        self.raise_()
+        self.scroll.setWidget(body)
+        self.scroll.verticalScrollBar().setValue(value)
+
+    def run_action(self, callback):
+        if self.refresh_items is None:
+            self.deleteLater()
+            callback()
+            return
+        callback()
+        self.populate(self.refresh_items())
 
     def eventFilter(self, watched, event):
         if event.type() == QtCore.QEvent.Resize:
@@ -620,7 +771,12 @@ class InspectorMenu(QtWidgets.QFrame):
 def menu(doc, kind, scope=None):
     parent = getattr(doc, "preferences", doc.property_tabs)
     if kind == "hidden":
-        InspectorMenu(parent, "已隐藏元素", hidden_items(doc, scope))
+        for overlay in parent.findChildren(InspectorMenu, options=QtCore.Qt.FindDirectChildrenOnly):
+            overlay.hide()
+            overlay.deleteLater()
+        def entries():
+            return hidden_items(doc, scope)
+        InspectorMenu(parent, "已隐藏元素", entries(), refresh=entries)
         return
     controls = doc.main_window.tab_controls
     sheet = controls.sheet()

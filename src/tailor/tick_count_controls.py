@@ -76,7 +76,7 @@ def install(c):
     advanced.addWidget(row('数字格式',c.notation))
     advanced.addWidget(row('小数位数',stepper(c.precision)))
     advanced.addWidget(row('显示调整',c.expression))
-    c.expression.setToolTip('输入公式并按回车：追加新列并切换当前图对应轴的数据源；原列保留。变量x为当前原始值。')
+    c.expression.setToolTip('输入公式并按回车可换算当前轴，x 表示原始值。清空公式并按回车可恢复原始显示。')
     advanced.addWidget(c.factor_rows)
     factor_labels=c.factor_rows.findChildren(QtWidgets.QLabel)
     for label in factor_labels:
@@ -89,7 +89,8 @@ def install(c):
     c.add_section('高级刻度格式',advanced,True)
     new=c.sections.pop();index=c.sections.index(record)+1;c.sections.insert(index,new)
     c.open_layout.removeWidget(new[0]);c.open_layout.insertWidget(index,new[0])
-    c.expression.editingFinished.connect(lambda:apply_transform(c))
+    c.expression.editingFinished.connect(lambda:apply_transform(c) if c.expression.text().strip() else None)
+    c.expression.returnPressed.connect(lambda:apply_transform(c) if not c.expression.text().strip() else None)
 
 
 def sync(c,cfg):
@@ -104,7 +105,9 @@ def apply_transform(c):
     from tailor.axis_transform import apply_transform
     if c.loading or c._pair_loading:return
     expression=c.expression.text().strip()
-    if not expression or c.plot.presentation.axes[c.current].get('display_transform',{}).get('expression')==expression:return
+    cfg=c.plot.presentation.axes[c.current]
+    current=cfg.get('display_transform',{}).get('expression') or cfg.get('expression','')
+    if current==expression:return
     owner=c.plot.main_window
     if owner.data_operation_busy():
         c.message.setText('请等待当前数据操作结束后再调整坐标数据。');c.message.show();return
@@ -123,7 +126,7 @@ def apply_transform(c):
     notice=getattr(owner,'_notice',None)
     owner._axis_transform_token=token;owner._axis_transform_busy=True
     enabled=c.isEnabled();c.setEnabled(False)
-    if notice:notice.begin(token,'正在换算坐标数据…',priority=True)
+    if notice:notice.begin(token,'正在换算坐标数据…' if expression else '正在恢复坐标数据…',priority=True)
     def finish(*args):
         if shiboken6.isValid(owner) and getattr(owner,'_axis_transform_token',None)==token:
             owner._axis_transform_busy=False;owner._axis_transform_token=None

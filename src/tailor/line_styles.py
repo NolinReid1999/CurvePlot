@@ -33,6 +33,10 @@ def curve_pen(color, width, pattern):
     return pen
 
 
+def marker_pen(color, line_width, filled):
+    return curve_pen(color, 1.0 if filled else line_width, "solid")
+
+
 def apply_curve_extras(item, style):
     from PySide6 import QtGui
 
@@ -57,7 +61,9 @@ def apply_curve_extras(item, style):
         item.setPen(pen)
     from tailor.appearance import ink
 
-    item.setSymbolBrush(ink(style.color) if style.marker_fill else None)
+    if style.mode in {"scatter", "line_scatter"}:
+        item.setSymbolPen(marker_pen(style.color, style.line_width, style.marker_fill))
+        item.setSymbolBrush(ink(style.color) if style.marker_fill else None)
     item.setFillLevel(0 if style.fill or style.mode in {"area", "bar"} else None)
     color = QtGui.QColor(style.fill_color)
     color.setAlphaF(0.18)
@@ -68,14 +74,6 @@ def apply_curve_extras(item, style):
         or (style.step_mode and style.mode in {"line", "line_scatter", "area"})
         else None
     )
-    if (
-        int(style.marker_step) > 1
-        and item.xData is not None
-        and style.mode in {"scatter", "line_scatter"}
-    ):
-        symbols = [None] * len(item.xData)
-        symbols[:: int(style.marker_step)] = [style.marker] * len(
-            symbols[:: int(style.marker_step)]
-        )
-        item.setSymbol(symbols)
+    from tailor.marker_display import set_marker_step
+    set_marker_step(item,int(style.marker_step))
     item.updateItems(styleUpdate=True)

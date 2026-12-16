@@ -3,15 +3,18 @@
 from tailor.compact_controls import CheckButton
 
 import numpy as np
+import sys
 from PySide6 import QtCore, QtWidgets
 
 from tailor.fold_panel import FoldPanel, stack
-from tailor.processing_controls import ProcessingControls
 
 
 class RangeControls(QtWidgets.QWidget):
     def __init__(self, plot):
         super().__init__(plot)
+        # This editor may be created several event-loop turns before its
+        # deferred axis page. Never auto-show an unmanaged child at (0, 0).
+        self.hide()
         self.plot = plot
         self.on_range_edit = None
         self.after_crop = None
@@ -168,7 +171,8 @@ def organize_single(plot, deferred=False):
 def _single_sections(plot):
     tabs = plot.property_tabs
     fit_only = getattr(plot, "_hidden_curve_source", False)
-    graph_old = tabs.widget(0).widget()
+    graph_old = (plot._source_style_parking if getattr(plot, '_minimal_source_shell', False)
+                 else tabs.widget(0).widget())
     style_form = graph_old.layout().takeAt(0).layout()
     if fit_only:
         # A suspended generator can be cancelled before the fitting page is
@@ -183,6 +187,7 @@ def _single_sections(plot):
         old.setParent(plot)
         old.hide()
     graph, fit, export = FoldPanel(plot), FoldPanel(plot), FoldPanel(plot)
+    yield
     plot.range_controls = RangeControls(plot)
     from tailor.graph_controls import (
         ErrorControls,
@@ -192,6 +197,7 @@ def _single_sections(plot):
 
     if not fit_only:
         graph.add_section("曲线", style_form, True)
+        yield
         inspector = plot.point_inspector
         inspector.group.setTitle("")
         inspector.region.hide()
@@ -218,6 +224,7 @@ def _single_sections(plot):
         plot.legend_name_edit.editingFinished.connect(legend_changed)
         plot.legend_toggle.toggled.connect(legend_changed)
         plot.legend_controls = LegendControls(plot)
+        yield
         legend.setParent(plot)
         legend.hide()
         graph.add_section("图例", plot.legend_controls)
@@ -231,6 +238,7 @@ def _single_sections(plot):
         plot.ui.groupBox_2.hide()
         plot.ui.set_limits_button.hide()
     plot.error_controls = ErrorControls(plot)
+    yield
     if not fit_only:
         from tailor.margin_controls import MarginControls
 
@@ -257,26 +265,27 @@ def _single_sections(plot):
     parameter_list.setAutoFillBackground(False)
     plot.ui.verticalLayout_4.removeWidget(plot.ui.scrollArea)
     plot.ui.scrollArea.hide()
-    labels = QtWidgets.QHBoxLayout()
-    for title, width in (
-        ("参数", 78),
-        ("初值", 0),
-        ("下界", 68),
-        ("上界", 68),
-        ("固定", 22),
-    ):
-        label = QtWidgets.QLabel(title)
-        if width:
-            label.setFixedWidth(width)
-        labels.addWidget(label)
-    plot.ui.verticalLayout_4.addLayout(labels)
+    from tailor.fit_parameter_layout import header
+    plot.ui.parameter_box.setProperty('alignedParameterColumns',True)
+    plot.fit_parameter_header=header(plot.ui.parameter_box)
+    plot.fit_bounds_button = plot.fit_parameter_header.bounds_button
+    plot.fit_bounds_button.toggled.connect(plot.set_parameter_bounds_visible)
+    plot.set_parameter_bounds_visible(False)
+    plot.ui.verticalLayout_4.setContentsMargins(0,0,0,0)
+    plot.ui.verticalLayout_4.setSpacing(7)
+    plot.ui.verticalLayout_4.setProperty('compactSpacing',7)
+    plot.ui.param_layout.setContentsMargins(0,0,0,0)
+    plot.ui.param_layout.setSpacing(7)
+    plot.ui.param_layout.setProperty('compactSpacing',7)
+    plot.ui.verticalLayout_4.addWidget(plot.fit_parameter_header)
     plot.ui.verticalLayout_4.addWidget(parameter_list)
     plot.ui.result_box.setLineWrapMode(QtWidgets.QPlainTextEdit.WidgetWidth)
     plot.ui.result_box.setMinimumHeight(150)
     plot.ui.result_box.setMaximumHeight(250)
-    plot.ui.show_initial_fit.setText("显示初值参考线（非拟合结果）")
+    plot.ui.show_initial_fit.setText("预览当前参数")
     plot.ui.show_initial_fit.setToolTip(
-        "根据当前初值计算的参考线，用于判断起始参数是否合理；执行拟合后显示的是优化得到的结果，两者通常不同。"
+        "虚线按参数框中的值计算。手动输入的参数会保留给定值，"
+        "其他参数由求解器优化。"
     )
     plot.ui.use_fit_domain.setText("使用 X 范围")
     plot.ui.label_7.setText("开始")
@@ -292,52 +301,35 @@ def _single_sections(plot):
     model_group.hide()
     from tailor.fit_actions import FitActions
     plot.fit_actions = FitActions(plot, fit)
-    fit.add_section("拟合函数", plot.ui.groupBox, False, initially_closed=True)
-    use_axis = QtWidgets.QPushButton("使用 X 显示范围")
-    use_axis.setCheckable(True)
+    fit.add_section("拟合函数", plot.ui.groupBox)
     plot._fit_range_loading = False
 
     def use_range():
         try:
-            lower, upper = plot.model.x_min, plot.model.x_max
-            x = plot.model.get_data()[0]
-            lower = float(np.min(x)) if lower is None else lower
-            upper = float(np.max(x)) if upper is None else upper
-            host=getattr(plot,'_fit_host',plot)
-            info=host.model.get_plot_info(plot) if host.presentation.multi else None
-            box=host.presentation.box_for(info) if info else host.ui.plot_widget.getViewBox()
-            xkey='top' if info and info.x_axis=='top' else 'x'
-            shown = box.viewRange()[0]
+            host = getattr(plot, '_fit_host', plot)
+            info = host.model.get_plot_info(plot) if host.presentation.multi else None
+            box = host.presentation.box_for(info) if info else host.ui.plot_widget.getViewBox()
+            xkey = 'top' if info and info.x_axis == 'top' else 'x'
             from tailor.graph_presentation import physical
-            lower, upper = sorted(physical(shown, host.presentation.axes[xkey]))
+            lower, upper = sorted(physical(box.viewRange()[0], host.presentation.axes[xkey]))
+            if plot.model.get_fit_domain_enabled() and plot.model.get_fit_domain() == (lower, upper):
+                return True
             plot._fit_range_loading = True
             plot.model.set_fit_domain(lower, upper)
             plot.model.set_fit_domain_enabled(True)
             plot.update_fit_domain_from_model()
-            plot._fit_range_loading = False
             plot.update_model_curves()
             plot.main_window.mark_project_dirty()
+            return True
         except ValueError as error:
             plot.main_window.statusBar().showMessage(str(error))
+            return False
+        finally:
+            plot._fit_range_loading = False
 
-    use_axis.clicked.connect(lambda checked: use_range() if checked else None)
-    def manual_range(*args):
-        if not plot._fit_range_loading:
-            use_axis.setChecked(False)
-            plot.model.set_fit_domain_enabled(True)
-            with QtCore.QSignalBlocker(plot.ui.use_fit_domain):
-                plot.ui.use_fit_domain.setChecked(True)
-    plot.ui.fit_start_box.sigValueChanging.connect(manual_range)
-    plot.ui.fit_end_box.sigValueChanging.connect(manual_range)
     plot.ui.use_fit_domain.hide()
-    range_box = QtWidgets.QWidget()
-    range_layout = QtWidgets.QVBoxLayout(range_box)
-    range_layout.setContentsMargins(0,0,0,0)
     for field in (plot.ui.fit_start_box, plot.ui.fit_end_box):
-        field.setMinimumWidth(42)
         field.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
-    range_layout.addWidget(row("开始", plot.ui.fit_start_box, "结束", plot.ui.fit_end_box))
-    range_layout.addWidget(row("拟合线显示", plot.ui.draw_curve_option))
     plot.ui.groupBox_4.hide()
     fit.add_section(
         "参数与执行",
@@ -350,18 +342,20 @@ def _single_sections(plot):
         True,
         keep_field_titles=True,
     )
-    fit.add_section("拟合范围", stack(use_axis, range_box))
+    fit.add_section("拟合范围", stack())
     fit.add_section("误差棒", plot.error_controls)
     fit.add_section("拟合结果", plot.ui.groupBox_3, True)
     from tailor.fit_workflow import build_single
-    build_single(plot, fit, use_axis, range_box)
+    build_single(plot, fit, use_range)
     if fit_only:
         # Keep the legacy source controls under a Qt owner even though their
         # layout is not used by the visible group's shared inspector.
         from tailor.annotations import AnnotationManager
         from tailor.curve_selection import CurveSelection
-        plot.annotations = AnnotationManager(plot)
-        plot.curve_selection = CurveSelection(plot)
+        if not hasattr(plot, 'annotations'):
+            plot.annotations = AnnotationManager(plot)
+        if not hasattr(plot, 'curve_selection'):
+            plot.curve_selection = CurveSelection(plot)
         tabs.addTab(fit, "拟合")
         yield
         plot.refresh_legend()
@@ -388,7 +382,9 @@ def _single_sections(plot):
     plot.export_controls=FitExportControls(plot,export)
     yield
     if getattr(plot, '_inset_parent', None) is None:
-        process = plot.processing_controls = ProcessingControls(plot, deferred=True)
+        from tailor.processing_controls import ProcessingControls
+
+        process = plot.processing_controls = ProcessingControls(plot, deferred=True, lazy=sys.platform == 'win32')
         yield from process._build_steps
     else:
         # This tab is permanently disabled on an inset. Keep the existing tab
@@ -399,9 +395,18 @@ def _single_sections(plot):
 
     annotation = setup_annotations(plot)
     yield
+    from tailor.measurement_controls import Measurements
+    measurements = Measurements(plot, deferred=True)
+    yield from measurements._build_steps
+    plot.measurements = measurements
+    plot.measurements.changed.connect(annotation.position_controls.sync)
+    plot.measurements.changed.connect(plot.quick_actions.sync)
+    if plot.measurements.state:
+        plot.measurements.timer.start()
     for widget, title in (
         (graph, "图形"),
         (plot.axis_controls, "坐标轴"),
+        (plot.measurements, "计算"),
         (fit, "拟合"),
         (process, "处理"),
         (export, "导出"),
@@ -422,7 +427,6 @@ def _single_sections(plot):
     for name in ("bottom", "left"):
         axis = plot.ui.plot_widget.getAxis(name)
         axis.enableAutoSIPrefix(False)
-        axis.setLabel(units="")
     yield
 
 
@@ -448,7 +452,9 @@ def _overlay_sections(plot):
     if embedded:
         process = FoldPanel(plot)
     else:
-        process = plot.processing_controls = ProcessingControls(plot, deferred=True)
+        from tailor.processing_controls import ProcessingControls
+
+        process = plot.processing_controls = ProcessingControls(plot, deferred=True, lazy=sys.platform == 'win32')
         yield from process._build_steps
     yield
     from tailor.graph_controls import (
@@ -461,8 +467,10 @@ def _overlay_sections(plot):
     curves_old.hide()
     plot.curve_manager = CurveManager(plot)
     graph.add_section("曲线", plot.curve_manager, True)
+    yield
     plot.legend_controls = LegendControls(plot)
     graph.add_section("图例", plot.legend_controls)
+    yield
     from tailor.axis_controls import AxisControls
 
     plot.range_controls = RangeControls(None)
@@ -484,6 +492,7 @@ def _overlay_sections(plot):
     crop_target()
     plot.error_controls = ErrorControls(plot)
     fit.add_section("误差棒", plot.error_controls)
+    yield
     plot.point_inspector = OverlayInspector(plot)
     from tailor.margin_controls import MarginControls
 
@@ -511,9 +520,18 @@ def _overlay_sections(plot):
 
     annotation = setup_annotations(plot)
     yield
+    from tailor.measurement_controls import Measurements
+    measurements = Measurements(plot, deferred=True)
+    yield from measurements._build_steps
+    plot.measurements = measurements
+    plot.measurements.changed.connect(annotation.position_controls.sync)
+    plot.measurements.changed.connect(plot.quick_actions.sync)
+    if plot.measurements.state:
+        plot.measurements.timer.start()
     for page, title in (
         (graph, "图形"),
         (plot.axis_controls, "坐标轴"),
+        (plot.measurements, "计算"),
         (fit, "拟合"),
         (process, "处理"),
         (export, "导出"),
@@ -532,4 +550,3 @@ def _overlay_sections(plot):
     plot.presentation.apply_legend()
     for name in ("bottom", "left"):
         plot.ui.plot_widget.getAxis(name).enableAutoSIPrefix(False)
-        plot.ui.plot_widget.getAxis(name).setLabel(units="")

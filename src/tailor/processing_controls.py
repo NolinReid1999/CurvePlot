@@ -2,6 +2,7 @@
 
 import json
 from collections import defaultdict
+from contextlib import ExitStack
 
 import numpy as np
 import pandas as pd
@@ -52,11 +53,13 @@ class ColumnMenu(QtWidgets.QMenu):
 
 
 class ProcessingJob(QtCore.QThread):
-    def __init__(self, inputs, method, options, parent):
+    def __init__(self, inputs, method, options, parent, *, recipe=None, result_title=None):
         super().__init__(parent)
         self.inputs, self.method, self.options = inputs, method, options
         self.result = []
         self.error = ""
+        self.recipe, self.result_title = recipe, result_title
+        self.bundles = defaultdict(list)
 
     def run(self):
         try:
@@ -72,20 +75,26 @@ class ProcessingJob(QtCore.QThread):
                         minimum_count=int(self.options.get("minimum_count", 1)),
                     )
                 ]
-                return
-            for context in self.inputs:
-                if self.isInterruptionRequested():
-                    return
-                self.result.append(
-                    analyze(
-                        context["x"],
-                        context["y"],
-                        self.method,
-                        self.options,
-                        context.get("reference"),
+            else:
+                for context in self.inputs:
+                    if self.isInterruptionRequested():
+                        return
+                    self.result.append(
+                        analyze(
+                            context["x"], context["y"], self.method, self.options,
+                            context.get("reference"),
+                        )
                     )
-                )
-                self.result[-1]["counts"] = context.get("counts", {})
+                    self.result[-1]["counts"] = context.get("counts", {})
+            if self.recipe:
+                from tailor.analysis_records import result_columns
+
+                for context, result in zip(self.inputs, self.result, strict=True):
+                    if self.isInterruptionRequested():
+                        return
+                    self.bundles[context["sheet"]].extend(result_columns(
+                        context, result, context["name"], self.result_title, self.recipe,
+                    ))
         except Exception as error:  # noqa: BLE001 - relay worker errors to UI
             self.error = str(error)
 
@@ -185,6 +194,7 @@ def refresh_frequency_axes(graph):
         axis.settings = axis_defaults()
         axis.linkToView(boxes[0])
         axis.setLogMode(False)
+        axis.setStyle(tickLength=axis.settings["tick_length"], showValues=True)
         axis.setLabel(label)
         plotitem.showAxis(side, True)
 
@@ -229,13 +239,123 @@ def full_preview_range(plot):
 class ProcessingControls(FoldPanel):
     resultReady = QtCore.Signal(object)
     operationFinished = QtCore.Signal(object)
+    _lazy_ui_attributes = frozenset((
+        'all_data', 'analysis_controls', 'beta_column', 'beta_value', 'cancel',
+        'category_actions', 'clear_reference', 'clear_reference_value', 'current_data',
+        'delete_result', 'details', 'draw_result', 'execute', 'execution', 'forms',
+        'input_history', 'live_timer', 'message', 'methods', 'multi', 'object_menu',
+        'objects', 'options', 'parameter_domains', 'preview_card', 'preview_table',
+        'preview_toggle', 'process_actions', 'rows', 'spectrum', 'workflow_controls',
+        'category_choice', 'object_header_row', 'range_header_row', 'type_header_row',
+        'category_header',
+    ))
 
-    def __init__(self, document, *, deferred=False):
+    def __init__(self, document, *, deferred=False, lazy=False):
         super().__init__(document)
+        self._lazy_pending = False
+        self._lazy_picker = None
+        self._monitor_attached = False
+        if lazy:
+            # Plotting/restore only need these model-facing helpers. Allocate
+            # the unchanged processing inspector on first display or command.
+            self.document = document
+            self.plot = document if hasattr(document, 'presentation') else None
+            self.owner = document.main_window
+            self.job = None
+            self.targets = []
+            self.category = '描述统计'
+            self.preview_items = []
+            self.preview = pg.PlotDataItem(pen=pg.mkPen('#d05b23', width=derived_width(self.plot)))
+            self._build_steps = iter(())
+            self._lazy_pending = True
+            self._prepare_steps = None
+            self._prepare_timer = QtCore.QTimer(self)
+            self._prepare_timer.setSingleShot(True)
+            self._prepare_timer.timeout.connect(self._prepare_step)
+            self._prepare_timer.start(0)
+            document.installEventFilter(self)
+            if not self.plot:
+                from tailor.analysis_records import monitor
+                monitor(self.owner).attach(document)
+                self._monitor_attached = True
+            return
         self._build_steps = self._build(document)
         if not deferred:
             for _ in self._build_steps:
                 pass
+
+    def __getattr__(self, name):
+        # Existing commands/tests can still address the real widget fields.
+        # Qt/private optional-attribute probes must not construct hidden UI.
+        if name in self._lazy_ui_attributes and self.__dict__.get('_lazy_pending', False):
+            self.ensure_built()
+            try:
+                return object.__getattribute__(self, name)
+            except AttributeError:
+                pass
+        raise AttributeError(name)
+
+    def ensure_built(self):
+        if not self._lazy_pending:
+            return
+        if getattr(self, '_in_build_step', False):return
+        self._prepare_timer.stop()
+        self._begin_prepare()
+        try:
+            while self._lazy_pending:self._next_prepare()
+        except Exception:
+            self._inspector_error = '处理控件初始化失败'
+            raise
+
+    def _begin_prepare(self):
+        if self._prepare_steps is None:
+            self._prepare_enabled = not self.testAttribute(QtCore.Qt.WA_ForceDisabled)
+            self.setEnabled(False)
+            self._prepare_steps = self._build(self.document)
+
+    def _next_prepare(self):
+        self._in_build_step = True
+        try:
+            next(self._prepare_steps)
+        except StopIteration:
+            self._lazy_pending = False
+        finally:
+            self._in_build_step = False
+        if self._lazy_pending:return
+        self._prepare_steps = None
+        if self._lazy_picker is not None:
+            tabs, index = self._lazy_picker
+            self._lazy_picker = None
+            self.install_category_picker(tabs, index)
+        self.select_category(self.category, expand=False)
+        if not self.plot and not self.targets:self.follow_selection()
+        self.sync_objects_text()
+        self.setEnabled(self._prepare_enabled)
+
+    def _prepare_step(self):
+        if not self._lazy_pending or getattr(self.document, '_graph_disposed', False):return
+        if not self.document.isVisible():return
+        # Finish the visible graph's staged setup first. Then prepare one
+        # processing category per event-loop turn, before its first tab click.
+        if getattr(self.document, '_inspector_initializing', False):
+            self._prepare_timer.start(10);return
+        self._begin_prepare()
+        try:self._next_prepare()
+        except Exception:
+            self._inspector_error = '处理控件初始化失败'
+            raise
+        if self._lazy_pending:self._prepare_timer.start(0)
+
+    def eventFilter(self, watched, event):
+        if (watched is self.document and event.type() == QtCore.QEvent.Show
+                and self._lazy_pending):
+            self._prepare_timer.start(0)
+        return False
+
+    def showEvent(self, event):
+        if self._lazy_pending:
+            self._prepare_timer.start(0)
+        super().showEvent(event)
 
     def _build(self, document):
         self.setProperty('keepFieldTitles', True)
@@ -243,7 +363,7 @@ class ProcessingControls(FoldPanel):
         self.plot = document if hasattr(document, "presentation") else None
         self.owner = document.main_window
         self.job = None
-        self.targets = []
+        self.targets = getattr(self, 'targets', [])
         self.rows = {}
         self.preview_items = []
         self.preview = pg.PlotDataItem(pen=pg.mkPen("#d05b23", width=derived_width(self.plot)))
@@ -300,8 +420,10 @@ class ProcessingControls(FoldPanel):
             ["region"],
         )
         yield
+        signal_methods = ([(name, key) for name, key in SIGNALS if not key.startswith("fft_")]
+                          if getattr(self.owner, "_field_wave", None) else SIGNALS)
         self.add_method(
-            "信号分析", SIGNALS, ["fft_window", "detrend", "cutoff", "cutoff2", "order"]
+            "信号分析", signal_methods, ["fft_window", "detrend", "cutoff", "cutoff2", "order"]
         )
         yield
         self.add_method(
@@ -329,8 +451,9 @@ class ProcessingControls(FoldPanel):
         yield
         self.workflow_controls = WorkflowControls(self)
         self.add_section("模板与批处理", self.workflow_controls)
-        if not self.plot:
+        if not self.plot and not self._monitor_attached:
             monitor(self.owner).attach(document)
+            self._monitor_attached = True
         actions = QtWidgets.QHBoxLayout()
         from tailor.plot_types import icon
         for label, callback in [
@@ -351,7 +474,7 @@ class ProcessingControls(FoldPanel):
         self.delete_result.clicked.connect(lambda: __import__("tailor.processing_preview", fromlist=["delete_menu"]).delete_menu(self, self.delete_result))
         actions.addWidget(self.delete_result)
         self.add_section("处理", actions, True)
-        self.category = "描述统计"
+        self.category = getattr(self, 'category', '描述统计')
         self.category_actions = {}
         self.select_category(self.category,expand=False)
         self.cancel = QtWidgets.QPushButton("取消处理")
@@ -389,7 +512,7 @@ class ProcessingControls(FoldPanel):
             )
         yield
         from tailor.processing_workflow import install
-        install(self)
+        yield from install(self, deferred=True)
         self.sync_objects_text()
         sources = [document] if not self.plot else [document.data_sheet] if hasattr(document,"data_sheet") else self.owner.get_data_sheets()
         for source in sources:
@@ -399,10 +522,14 @@ class ProcessingControls(FoldPanel):
 
     @QtCore.Slot()
     def render_preview(self):
+        if self._lazy_pending:
+            return
         from tailor.processing_preview import render
         render(self)
 
     def select_category(self, title, *, expand=True):
+        if getattr(self, '_in_build_step', False):return
+        self.ensure_built()
         title = "平滑与校正" if title == "数据预处理" else title
         self.category = title
         if hasattr(self,'category_choice'):
@@ -422,6 +549,9 @@ class ProcessingControls(FoldPanel):
         refresh(self)
 
     def install_category_picker(self,tabs,index):
+        if self._lazy_pending:
+            self._lazy_picker = (tabs, index)
+            return
         # Category selection lives in the page's fixed header, never in the tab.
         tabs.tabBar().setTabButton(index,QtWidgets.QTabBar.RightSide,None)
         if hasattr(self,'category_choice'):return
@@ -455,6 +585,8 @@ class ProcessingControls(FoldPanel):
 
     @QtCore.Slot()
     def refresh_result_choice(self):
+        if self._lazy_pending:
+            return
         from tailor.processing_workflow import refresh_results
         refresh_results(self)
 
@@ -496,6 +628,8 @@ class ProcessingControls(FoldPanel):
         if hasattr(self,'input_history'):self.input_history.commit()
 
     def sync_objects_text(self,*args):
+        if self._lazy_pending:
+            return
         available = self.sheets()
         self.targets = [ref for ref in self.targets if ref[0] in available and ref[1] in __import__("tailor.choice_catalog",fromlist=["visible_columns"]).visible_columns(available[ref[0]].model)]
         names = []
@@ -663,6 +797,9 @@ class ProcessingControls(FoldPanel):
                     "distance": "最小峰距",
                 }[key]
                 unit={'polyorder':'阶','smooth':'点','window':'点','points':'点','order':'阶','distance':'点'}.get(key,'')
+                if key in {"cutoff", "cutoff2"} and (link := getattr(self.owner, "_field_wave", None)):
+                    unit = {"s": "Hz", "ms": "kHz", "us": "MHz", "ns": "GHz",
+                            "mhz": "周期/MHz", "point": "周期/点"}[link.request["axis"]]
                 widget = number(*limits[key],unit=unit)
                 widget.setSingleStep(
                     1
@@ -742,8 +879,21 @@ class ProcessingControls(FoldPanel):
         refresh(self)
 
     def refresh_column_choices(self,*args):
+        if self._lazy_pending:
+            return
         if not hasattr(self,'options'):return
         self.sync_objects_text();self.fill_references()
+        model = self.sender()
+        changed = getattr(model, "replaying_appended_columns", ())
+        if changed:
+            removed = set(changed).difference(model.columnLabels())
+            if removed and self.preview_items:
+                sheets = self.sheets()
+                if any(item["sheet"] in sheets and sheets[item["sheet"]].model is model
+                       and removed.intersection((item["key"], item["xkey"]))
+                       for item in self.inputs):
+                    self.clear_preview()
+            self.render_preview()
 
     def fill_references(self):
         for options in self.options.values():
@@ -762,8 +912,9 @@ class ProcessingControls(FoldPanel):
                         )
                 if old is not None:
                     box.setCurrentIndex(max(0, data_index(box, old)))
+        if hasattr(self,'sync_reference_inputs'):self.sync_reference_inputs()
 
-    def x_values(self, sheet, key, allow_category=False):
+    def x_values(self, sheet, key, allow_category=False, x_override=None):
         model = sheet.model
         keys = list(model.columnLabels())
         xkey = next(
@@ -789,6 +940,8 @@ class ProcessingControls(FoldPanel):
             source = source_on_graph(graph, sheet, key) if graph else None
         if source:
             xkey = source.model.x_col
+        if x_override is not None:
+            xkey = x_override
         if not xkey:
             return np.arange(1, model.rowCount() + 1, dtype=float), None
         values = pd.Series(model.data_model.get_column(xkey))
@@ -900,7 +1053,12 @@ class ProcessingControls(FoldPanel):
             method, {"window": int(window), "value": float(value)}, create, title
         )
 
-    def launch(self, method, options, create, title, record=None, as_new=False):
+    def launch(self, method, options, create, title, record=None, as_new=False, *,
+               scopes=None, x_columns=None, targets=None, draw=None):
+        self.ensure_built()
+        if getattr(self.owner, "_field_wave", None) and str(method).startswith("fft_"):
+            self.message.setText("Field 联动波形不提供 FFT。")
+            return
         if self.owner.data_operation_busy():
             self.message.setText("请等待当前操作结束。")
             self.owner.statusBar().showMessage(self.message.text(),6000)
@@ -908,11 +1066,11 @@ class ProcessingControls(FoldPanel):
         self.sync_objects_text()
         self.recompute_record = record
         self.recompute_as_new = as_new
-        from tailor.analysis_records import values_hash
+        from tailor.analysis_records import column_hash
 
         self.destination_guard = (
             [
-                (sheet, key, values_hash(sheet.model.data_model.get_column(key)))
+                (sheet, key, column_hash(sheet, key))
                 for sheet, key, _slot, _expected in record["outputs"]
             ]
             if record and not as_new
@@ -927,15 +1085,15 @@ class ProcessingControls(FoldPanel):
             if reference:
                 rs, rk = reference
                 sheet = sheets[rs]
-                rx, rxkey = self.x_values(sheet, rk)
+                rx, rxkey = self.x_values(sheet, rk, x_override=options.get("reference_x"))
                 ref = (
-                    rx,
+                    rx.copy(),
                     np.asarray(
                         pd.to_numeric(
                             sheet.model.data_model.get_column(rk), errors="coerce"
                         ),
                         dtype=float,
-                    ),
+                    ).copy(),
                 )
                 from tailor.exclusions import rows_for
 
@@ -948,19 +1106,29 @@ class ProcessingControls(FoldPanel):
                     keep = np.ones(len(rx), dtype=bool)
                     keep[[i for i in ref_excluded if i < len(keep)]] = False
                     ref = (ref[0][keep], ref[1][keep])
-            for sid, key in self.targets:
+            selected = self.targets if targets is None else targets
+            for sid, key in selected:
                 sheet = sheets[sid]
                 xx, xkey = self.x_values(
-                    sheet, key, allow_category=method in {"statistics", "region_stats"}
+                    sheet, key, allow_category=method in {"statistics", "region_stats"},
+                    x_override=(x_columns or {}).get((sid, key))
                 )
-                yy = np.array(
+                yy = np.asarray(
                     pd.to_numeric(
                         sheet.model.data_model.get_column(key), errors="coerce"
                     ),
                     dtype=float,
-                    copy=True,
                 )
-                if record:
+                if scopes is not None:
+                    scope = scopes[(sid, key)]
+                    mask = np.ones(len(xx), dtype=bool)
+                    if scope["mode"] == "x":
+                        mask = (xx >= scope["range"][0]) & (xx <= scope["range"][1])
+                    elif scope["mode"] == "rows":
+                        mask[:] = False
+                        for first, last in scope["ranges"]:
+                            mask[first:last + 1] = True
+                elif record:
                     obj = next(
                         c
                         for c in record["recipe"]["objects"]
@@ -1048,6 +1216,7 @@ class ProcessingControls(FoldPanel):
                         "选区包含排除点，FFT/滤波/Hilbert不能自动补齐采样缺口；请恢复数据或改选连续范围。"
                     )
                 if method == "replicate":
+                    yy = yy.copy()
                     yy[[r for r in excluded if r < len(yy)]] = np.nan
                 else:
                     mask[[r for r in excluded if r < len(mask)]] = False
@@ -1085,12 +1254,13 @@ class ProcessingControls(FoldPanel):
                         "key": key,
                         "scope": scope,
                         "counts": counts,
+                        "name": sheet.model.data_model.get_column_name(key),
                         "xkey": xkey,
-                        "x": xx[mask].copy(),
-                        "y": yy[mask].copy(),
+                        "x": xx[mask],
+                        "y": yy[mask],
                         "indices": indices,
                         "rows": len(yy),
-                        "reference": (ref[0][mask].copy(), ref[1][mask].copy())
+                        "reference": (ref[0][mask], ref[1][mask])
                         if ref is not None
                         and np.array_equal(ref[0], xx, equal_nan=True)
                         else ref,
@@ -1117,11 +1287,18 @@ class ProcessingControls(FoldPanel):
             self.create_result = create
             self.title = title
             self.revision = self.owner._project_revision
-            from tailor.analysis_records import input_signature
+            from tailor.analysis_records import input_signature, recipe_for
 
             self.guard_recipe = {"objects": self.recipe_objects, "options": options}
             self.guard_signature = input_signature(self.owner, self.guard_recipe)
-            self.job = ProcessingJob(inputs, method, options, self.owner)
+            recipe = recipe_for(self, method, options, self.recipe_objects) if create else None
+            method_title = {value: label for label, value in (
+                *MATHEMATICS, *PREPROCESS, *REGIONS, *SIGNALS, *ENVELOPES,
+                ("描述统计", "statistics"), ("重复测量", "replicate"),
+            )}.get(method, title)
+            self.job = ProcessingJob(inputs, method, options, self.owner,
+                                     recipe=recipe, result_title=method_title)
+            self.draw_output = draw
             self.owner._processing_busy = True
             self.job.finished.connect(self.finished)
             self.cancel.show()
@@ -1136,6 +1313,8 @@ class ProcessingControls(FoldPanel):
             self.job.requestInterruption()
 
     def clear_preview(self):
+        if self._lazy_pending:
+            return
         getattr(self, "_preview_by_category", {}).pop(self.category, None)
         if hasattr(self, "preview_card"):
             self.preview_table.setRowCount(0)
@@ -1208,7 +1387,7 @@ class ProcessingControls(FoldPanel):
         self.message.setVisible(not self.preview_card.isVisible())
 
     def finished(self):
-        from tailor.analysis_records import monitor, recipe_for, result_columns
+        from tailor.analysis_records import monitor
 
         job = self.job
         cutoff_method = getattr(self, "pending_cutoffs", None)
@@ -1220,30 +1399,18 @@ class ProcessingControls(FoldPanel):
                 raise ValueError(job.error)
             if job.isInterruptionRequested():
                 raise ValueError("已取消，原数据保留。")
-            from tailor.analysis_records import input_signature, values_hash
+            from tailor.analysis_records import column_hash, input_signature
 
             if any(
                 key not in sheet.model.columnLabels()
-                or values_hash(sheet.model.data_model.get_column(key)) != expected
+                or column_hash(sheet, key) != expected
                 for sheet, key, expected in self.destination_guard
             ):
                 raise ValueError("计算期间结果列发生变化，未覆盖您的编辑。请重新计算。")
             if input_signature(self.owner, self.guard_recipe) != self.guard_signature:
                 raise ValueError("源数据或排除状态已变化，请重新处理。")
-            sheets, summaries, bundles = self.sheets(), [], defaultdict(list)
-            recipe = recipe_for(self, job.method, job.options, self.recipe_objects)
-            method_title = {
-                value: label
-                for label, value in [
-                    *MATHEMATICS,
-                    *PREPROCESS,
-                    *REGIONS,
-                    *SIGNALS,
-                    *ENVELOPES,
-                    ("描述统计", "statistics"),
-                    ("重复测量", "replicate"),
-                ]
-            }.get(job.method, self.title)
+            sheets, summaries, bundles = self.sheets(), [], job.bundles
+            recipe = job.recipe
             if not self.create_result:
                 self.clear_preview()
             for context, result in zip(self.inputs, job.result, strict=True):
@@ -1271,9 +1438,6 @@ class ProcessingControls(FoldPanel):
                         )
                     )
                 if self.create_result:
-                    bundles[sheet.id].extend(
-                        result_columns(context, result, name, method_title, recipe)
-                    )
                     continue
                 series = result.get("series") or (
                     {"预览": result["y"]} if result["y"] is not None else {}
@@ -1346,38 +1510,29 @@ class ProcessingControls(FoldPanel):
 
                     show_document(self.owner, graph)
             if self.create_result:
-                histories={sid:list(sheets[sid].model._history[:sheets[sid].model._cursor]) for sid in bundles}
                 payload = []
-                for sid, columns in bundles.items():
-                    sheet = sheets[sid]
-                    if self.recompute_record and not self.recompute_as_new:
-                        slots = {
-                            slot: key
-                            for oldsheet, key, slot, _ in self.recompute_record[
-                                "outputs"
-                            ]
-                            if oldsheet is sheet
-                        }
-                        keys = [
-                            slots[json.loads(spec["source"])["slot"]]
-                            for spec in columns
-                        ]
-                        sheet.model.replace_results(
-                            columns, keys, "重新计算 · " + self.title
-                        )
-                    else:
-                        keys = sheet.model.append_results(columns, self.title)
-                    payload.append({"sheet": sheet, "keys": keys})
-                from tailor.curve_documents import add_processing_results
-                # Committing replaces this graph's transient preview. Keeping
-                # it produces a second, nonselectable copy beside the saved
-                # result; generated series inherit their source's axis below.
-                if self.plot:
-                    self.clear_preview()
-                if self.plot and (not hasattr(self,'draw_result') or self.draw_result.isChecked()) and not job.method.startswith('fft_'):
-                    add_processing_results(self.owner, payload, graph=self.plot)
-                from tailor.element_actions import combine
-                for sid,start in histories.items():combine(sheets[sid].model,start,'执行处理 · '+self.title)
+                with ExitStack() as transactions:
+                    for sid, columns in bundles.items():
+                        sheet = sheets[sid]
+                        transactions.enter_context(sheet.model.group_results("执行处理 · " + self.title))
+                        if self.recompute_record and not self.recompute_as_new:
+                            slots = {slot: key for oldsheet, key, slot, _
+                                     in self.recompute_record["outputs"] if oldsheet is sheet}
+                            keys = [slots[json.loads(spec["source"])["slot"]] for spec in columns]
+                            sheet.model.replace_results(columns, keys, "重新计算 · " + self.title)
+                        else:
+                            keys = sheet.model.append_results(columns, self.title)
+                        payload.append({"sheet": sheet, "keys": keys})
+                    from tailor.curve_documents import add_processing_results
+
+                    # The saved curves replace the transient preview.
+                    if self.plot:
+                        self.clear_preview()
+                    draw = self.draw_output
+                    if draw is None:
+                        draw = not hasattr(self, "draw_result") or self.draw_result.isChecked()
+                    if self.plot and draw and not job.method.startswith("fft_"):
+                        add_processing_results(self.owner, payload, graph=self.plot)
                 self.resultReady.emit(payload)
                 outcome.update(success=True, payload=payload, recipe=recipe)
                 self.message.setText(
@@ -1385,6 +1540,7 @@ class ProcessingControls(FoldPanel):
                     if self.recompute_record and not self.recompute_as_new
                     else "结果已追加回原工作表，名称已标注处理类型。"
                 )
+                self.owner.statusBar().showMessage(self.message.text(), 5000)
                 from tailor.result_pages import refresh_processing
                 refresh_processing(self.owner)
                 monitor(self.owner).timer.start()

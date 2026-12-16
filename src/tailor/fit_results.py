@@ -6,7 +6,6 @@ import re
 from datetime import datetime
 from types import SimpleNamespace
 
-import lmfit
 import numpy as np
 import pyqtgraph as pg
 import xxhash
@@ -14,24 +13,30 @@ from PySide6 import QtCore, QtWidgets
 
 from tailor.analysis_units import parameter_unit
 from tailor.fit_metrics import fit_statistics, peak_features
-from tailor.fit_presets import get_preset
 from tailor.fold_panel import FoldPanel, stack
 
 
 def fit_frame(model):
-    frame = model._get_data_as_dataframe(include_excluded=False)
-    if model.get_fit_domain_enabled():
-        lower, upper = model.get_fit_domain()
-        frame = frame[frame.x.between(lower, upper, inclusive="both")]
-    return frame
+    return model.get_fit_frame()
 
 
-def source_hash(model):
-    frame = fit_frame(model)
+def source_hash(model, frame=None):
+    if frame is None:
+        frame = fit_frame(model)
     digest = xxhash.xxh3_64(frame.to_numpy().tobytes())
     digest.update(frame.index.to_numpy(dtype=np.int64).tobytes())
+    if model.fit_options.get("weight") == "direct":
+        weights = model.fit_weights(frame.y_err.to_numpy(), frame=frame)
+        digest.update(np.asarray(weights, dtype=float).tobytes())
     # Include total rows so inserting empty rows cannot silently keep alignment.
     digest.update(str(len(model.data_model._data)).encode())
+    return digest.hexdigest()
+
+
+def snapshot_source_hash(model):
+    digest = xxhash.xxh3_64(np.column_stack(model._fit_input).tobytes())
+    digest.update(np.asarray(model._fit_rows, dtype=np.int64).tobytes())
+    digest.update(str(model._fit_total_rows).encode())
     return digest.hexdigest()
 
 
@@ -39,18 +44,26 @@ def settings(model):
     return {
         "expression": model._model_expression,
         "preset": model.fit_preset_key,
+        **({"solver": dict(model.fit_solver)} if model.fit_solver else {}),
+        **({"fit_options": copy.deepcopy(model.fit_options)} if model.fit_options else {}),
+        **({"linear_slope": model.linear_slope}
+           if model.fit_preset_key == "linear" and model.linear_slope is not None else {}),
+        **({"linear_point": list(model.linear_point)} if model.fit_preset_key == "linear" and model.linear_point is not None else {}),
+        **({"linear_intercept": list(model.linear_intercept)}
+           if model.fit_preset_key == "linear" and model.linear_intercept is not None else {}),
         "columns": [model.x_col, model.y_col, model.x_err_col, model.y_err_col],
         "domain": list(model.get_fit_domain()),
         "use_domain": model.get_fit_domain_enabled(),
         "initial": {
-            k: {"value": p.value, "min": p.min, "max": p.max, "vary": p.vary}
+            k: {"value": p.value, "min": p.min, "max": p.max, "vary": p.vary,
+                **({"manual": True} if p.manual else {})}
             for k, p in model._parameters.items()
         },
     }
 
 
-def fit_token(model):
-    return source_hash(model), json.dumps(settings(model), sort_keys=True)
+def fit_token(model, frame=None):
+    return source_hash(model, frame), json.dumps(settings(model), sort_keys=True)
 
 
 def record_source_hash(model, record):
@@ -59,7 +72,14 @@ def record_source_hash(model, record):
     source.x_col, source.y_col, source.x_err_col, source.y_err_col = cfg["columns"]
     source._fit_domain = tuple(cfg["domain"])
     source._use_fit_domain = cfg["use_domain"]
+    source.fit_options = cfg.get("fit_options", {})
     return source_hash(source)
+
+
+def record_weight_mode(record):
+    cfg = record["settings"]
+    mode = cfg.get("fit_options", {}).get("weight", "auto")
+    return ("instrumental" if cfg["columns"][3] else "none") if mode == "auto" else mode
 
 
 def short_model_name(key, title):
@@ -86,6 +106,8 @@ class StoredFit:
     """Read-only ModelResult subset: evaluate stored parameters, never optimize."""
 
     def __init__(self, record, model):
+        import lmfit
+
         self.record = record
         cfg = record["settings"]
         self.model = lmfit.models.ExpressionModel(
@@ -97,6 +119,17 @@ class StoredFit:
                 name, value=p["value"], min=p["min"], max=p["max"], vary=p["vary"]
             )
             self.params[name].stderr = p["stderr"]
+        if cfg.get("preset") == "linear":
+            from tailor.plot_model import linear_constraints
+
+            point = tuple(map(float, cfg["linear_point"])) if cfg.get("linear_point") is not None else None
+            anchor, fixed = linear_constraints(point, cfg.get("linear_intercept"), cfg.get("linear_slope"))
+            if anchor is not None and fixed is None:
+                x, y = anchor
+                self.params["intercept"].set(expr=f"({y!r}) - slope * ({x!r})")
+        for name, value in record["parameters"].items():
+            if value.get("expr"):
+                self.params[name].set(expr=value["expr"])
         stats = record["statistics"]
         self.ndata = stats["ndata"]
         self.nvarys = stats["nvarys"]
@@ -120,9 +153,14 @@ class StoredFit:
         self._source = model
 
     def eval(self, **kwargs):
+        if self.record.get('spline'):
+            from tailor.smoothing_fit import evaluate
+            return evaluate(self.record['spline'],kwargs[self.record['settings']['columns'][0]])
         return self.model.eval(params=self.params, **kwargs)
 
     def eval_uncertainty(self, **kwargs):
+        import lmfit
+
         return lmfit.model.ModelResult.eval_uncertainty(self, **kwargs)
 
     @property
@@ -130,13 +168,49 @@ class StoredFit:
         return self.eval(**{self._source.x_col: fit_frame(self._source).x.to_numpy()})
 
 
-def make_record(plot, fit, result_id):
-    model = plot.model
-    frame = fit_frame(model)
+def prepare_fit_output(model, fit, *, frame=None):
+    """Build the aligned worksheet arrays using a detached fit snapshot."""
+    if frame is None:
+        x, y, *_ = model._fit_input
+        indices, rows = model._fit_rows, model._fit_total_rows
+    else:
+        x, y = frame.x.to_numpy(), frame.y.to_numpy()
+        indices, rows = frame.index.to_numpy(dtype=np.intp), model.data_model.num_rows()
     predicted = np.asarray(fit.best_fit, dtype=float)
-    if len(frame) != len(predicted) or not np.all(np.isfinite(predicted)):
+    if len(x) != len(predicted) or not np.all(np.isfinite(predicted)):
         raise ValueError("拟合数据与源行不一致，未写入结果")
-    statistics = fit_statistics(frame.y.to_numpy(), predicted, int(fit.nvarys))
+    low, high = float(x.min()), float(x.max())
+    requested = model.fit_options.get("output_range")
+    if requested and hasattr(fit, "spline_data") and (requested[0] < low or requested[1] > high):
+        raise ValueError("平滑样条的绘制范围须位于拟合数据范围内。")
+    from tailor.fit_presets import fit_curve_grid
+
+    curve_x = fit_curve_grid(low, high, fit, options=model.fit_options)
+    curve_y = np.broadcast_to(np.asarray(fit.eval(**{model.x_col: curve_x})), curve_x.shape)
+    sample = np.linspace(0, len(x) - 1, min(len(x), 3000), dtype=int)
+    output = np.full(rows, np.nan)
+    output[indices] = predicted
+    components = component_outputs(model, fit, x, indices, rows)
+    return {
+        "statistics": fit_statistics(y, predicted, int(fit.nvarys)),
+        "x_extent": [low, high],
+        "source_rows": rows,
+        "curve_x": curve_x.tolist(),
+        "curve_y": curve_y.tolist(),
+        "residual_x": x[sample].tolist(),
+        "residual_y": (y[sample] - predicted[sample]).tolist(),
+    }, output, components
+
+
+def make_record(plot, fit, result_id, *, prepared=None, digest=None):
+    from tailor.fit_presets import get_preset
+
+    model = plot.model
+    if prepared is None:
+        frame = fit_frame(model)
+        prepared = prepare_fit_output(model, fit, frame=frame)
+        digest = source_hash(model, frame)
+    summary, output, _ = prepared
     parameters = {
         k: {
             "value": float(p.value),
@@ -146,26 +220,29 @@ def make_record(plot, fit, result_id):
             "min": float(p.min),
             "max": float(p.max),
             "vary": bool(p.vary),
+            **({"expr": p.expr} if p.expr else {}),
         }
         for k, p in fit.params.items()
     }
     values = {k: p["value"] for k, p in parameters.items()}
     features = peak_features(model.fit_preset_key, values)
+    if model.fit_preset_key == "linear":
+        features["x_intercept"] = linear_x_intercept(values["slope"], values["intercept"])
     if model.fit_preset_key in {"sine", "damped_sine"}:
         omega = abs(values["frequency"])
         features.update(
             frequency_cycles=omega / (2 * np.pi),
             period=2 * np.pi / omega if omega else None,
         )
+    if model.fit_preset_key in {"exponential", "exp_delayed"}:
+        features["half_life"] = float(np.log(2) * values["decay"])
     title = (
         get_preset(model.fit_preset_key).title if model.fit_preset_key else "自定义公式"
     )
-    curve_x = np.linspace(float(frame.x.min()), float(frame.x.max()), 1000)
-    curve_y = np.asarray(fit.eval(**{model.x_col: curve_x}))
-    sample = np.linspace(0, len(frame) - 1, min(len(frame), 3000), dtype=int)
-    columns = list(plot.data_sheet.model.columnLabels())
+    from tailor.column_titles import unit
+
     units = {
-        axis: plot.data_sheet.model.column_metadata(columns.index(col))["unit"]
+        axis: unit(plot.data_sheet.model, col)
         for axis, col in (("x", model.x_col), ("y", model.y_col))
     }
     for name, parameter in parameters.items():
@@ -184,10 +261,10 @@ def make_record(plot, fit, result_id):
         "units": units,
         "created": datetime.now().isoformat(timespec="seconds"),
         "settings": settings(model),
-        "source_hash": source_hash(model),
+        "source_hash": digest,
         "expression": model.get_model_expression(),
         "parameters": parameters,
-        "statistics": statistics,
+        **summary,
         "features": features,
         "chisqr": float(fit.chisqr),
         "redchi": float(fit.redchi),
@@ -198,13 +275,9 @@ def make_record(plot, fit, result_id):
         "var_names": list(fit.var_names),
         "stale": False,
         "column_id": None,
-        "curve_x": curve_x.tolist(),
-        "curve_y": curve_y.tolist(),
-        "residual_x": frame.x.to_numpy()[sample].tolist(),
-        "residual_y": (frame.y.to_numpy() - predicted)[sample].tolist(),
+        **({'spline':fit.spline_data} if hasattr(fit,'spline_data') else {}),
     }
-    output = np.full(plot.data_sheet.model.rowCount(), np.nan)
-    output[frame.index.to_numpy(dtype=int)] = predicted
+    record["features"] = record_features(record)
     return record, output
 
 
@@ -225,30 +298,28 @@ def curve_column(record, key):
     return record.get('column_id')
 
 
-def component_outputs(plot, fit, record):
+def component_outputs(model, fit, x, indices, rows):
     """Evaluate the existing lmfit peak components on original source rows.
 
     Each peak includes the common offset, matching the displayed peak curves;
     summing these columns therefore repeats that baseline once per peak.
     """
-    key = plot.model.fit_preset_key or ''
+    key = model.fit_preset_key or ''
     if not key.startswith(('double_', 'multi_')):
         return []
     from tailor.fit_presets import create_library_model
     native = create_library_model(key)
     values = {name: p.value for name, p in fit.params.items()}
     params = native.make_params(**{k: v for k, v in values.items() if k != 'offset'})
-    frame = fit_frame(plot.model)
     outputs = []
     for index, component in enumerate(native.components, 1):
-        y = np.asarray(component.eval(params=params, x=frame.x.to_numpy()), dtype=float)
-        y = y + values.get('offset', 0)
-        if y.shape != (len(frame),) or not np.all(np.isfinite(y)):
+        y = np.asarray(component.eval(params=params, x=x), dtype=float)
+        y = y + values.get('offset', 0) + values.get('baseline_slope', 0) * x
+        if y.shape != x.shape or not np.all(np.isfinite(y)):
             raise ValueError('分峰数据与源行不一致，未写入结果')
-        output = np.full(plot.data_sheet.model.rowCount(), np.nan)
-        output[frame.index.to_numpy(dtype=int)] = y
-        outputs.append({'index': index, 'name': record['name'] + f'分峰{index}',
-                        'values': output, 'baseline_included': True})
+        output = np.full(rows, np.nan)
+        output[indices] = y
+        outputs.append((index, output))
     return outputs
 
 
@@ -263,12 +334,19 @@ def result_tabs(owner):
     ]
 
 
-def publish_result(plot, fit):
+FIT_SELECTION = object()
+
+
+def publish_result(plot, fit, *, replace_id=FIT_SELECTION, prepared=None, digest=None):
     """Prepare all output before one guarded spreadsheet write; preserve old fit on failure."""
     records = plot.fit_records
-    before = (copy.deepcopy(records), plot.active_fit_id)
-    selected = getattr(getattr(plot, "fit_actions", None), "modify_id", None)
+    selected = (getattr(getattr(plot, "fit_actions", None), "modify_id", None)
+                if replace_id is FIT_SELECTION else replace_id)
     active = next((r for r in records if r["id"] == selected), None)
+    before = (copy.deepcopy(active), plot.active_fit_id)
+    record_index = records.index(active) if active is not None else len(records)
+    if replace_id is not FIT_SELECTION and replace_id is not None and active is None:
+        raise ValueError("待更新的拟合结果已不存在。")
     all_records = [r for p in plot.main_window.get_plots() for r in p.fit_records]
     used_ids = [r["id"] for r in all_records]
     for source_sheet in plot.main_window.get_data_sheets():
@@ -278,9 +356,16 @@ def publish_result(plot, fit):
             if len(parts) >= 2 and parts[0] == 'fit' and parts[1].isdigit():
                 used_ids.append(int(parts[1]))
     result_id = active["id"] if active else max(used_ids, default=0) + 1
-    record, output = make_record(plot, fit, result_id)
+    if prepared is None:
+        frame = fit_frame(plot.model)
+        prepared = prepare_fit_output(plot.model, fit, frame=frame)
+        digest = source_hash(plot.model, frame)
+    record, output = make_record(plot, fit, result_id, prepared=prepared, digest=digest)
+    if active and "hidden" in active:
+        record["hidden"] = active["hidden"]
     sheet = plot.data_sheet.model
-    outputs = component_outputs(plot, fit, record)
+    outputs = [{"index": index, "name": record["name"] + f"分峰{index}", "values": values}
+               for index, values in prepared[2]]
     specs = [{'name': record['name'], 'values': output, 'source': f'fit:{result_id}', 'role': 'none', 'unit': record['units']['y']}]
     specs += [{'name': c['name'], 'values': c['values'],
                'source': f'fit:{result_id}:component:{c["index"]}', 'role': 'none', 'unit': record['units']['y']} for c in outputs]
@@ -319,24 +404,23 @@ def publish_result(plot, fit):
                 if not sheet.set_column_metadata(labels.index(old_key), name=unique, comment=unique, _record_edit=False):
                     raise ValueError('无法更新拟合列名称')
         if append:
-            added = sheet.append_results([s for _, s in append], title='生成拟合结果列')
+            added = sheet.append_results([s for _, s in append], title='生成拟合结果列',
+                                         comment_matches_name=True)
             for (index, _), key in zip(append, added, strict=True):
                 keys[index] = key
-                column = list(sheet.columnLabels()).index(key)
-                unique = sheet.column_metadata(column)['name']
-                if not sheet.set_column_metadata(column, comment=unique, _record_edit=False):
-                    raise ValueError('无法设置拟合列名称')
         if unused:
             labels = list(sheet.columnLabels())
             if not sheet.remove_spans([(labels.index(k), 1) for k in unused], columns=True):
                 raise ValueError('无法移除旧分峰列')
-        if source_hash(plot.model) != record['source_hash']:
+        if sheet.result_dependencies() and source_hash(plot.model) != record['source_hash']:
             raise ValueError('输出列影响了拟合源数据，已撤回写入，请使用独立源列')
 
     plot._publishing_fit = True
     try:
-        if not sheet._structural('保存拟合及分峰数据', write_outputs):
-            raise ValueError('无法写入拟合列（可能超过撤销历史内存限制），旧结果保留')
+        affected = {key for key in [*old_keys, *unused] if key is not None}
+        affected.update(sheet.result_dependencies())
+        sheet._structural('保存拟合及分峰数据', write_outputs,
+                          changed_columns=affected, result_edit=True)
     finally:
         plot._publishing_fit = False
     record['column_id'] = keys[0]
@@ -350,15 +434,16 @@ def publish_result(plot, fit):
     else:
         records.append(record)
     plot.active_fit_id = result_id
+    plot._parameter_preview_rearmed = False
     if hasattr(plot, "fit_actions"):
         plot.fit_actions.modify_id = None
         plot.fit_actions.current_id = result_id
     peaks=plot.preset_controls.manual_peaks
-    peaks.centers=[];peaks.marker.setData([],[])
-    with QtCore.QSignalBlocker(peaks.button):peaks.button.setChecked(False)
+    peaks.reset()
     show_result(plot, record, focus=False)
     from tailor.fit_actions import attach_history
-    attach_history(plot, before, sheet._history[sheet._cursor-1])
+    attach_history(plot, before, record, record_index, sheet._history[sheet._cursor-1])
+    plot.plot_initial_model()
     return record
 
 
@@ -459,17 +544,10 @@ def clear_fits(plot):
         if key != "fit" and not key.startswith("component:")
     }
     extra = len(json.dumps(records, ensure_ascii=False).encode("utf-8")) + 4096
-    estimated = (
-        int(sheet.data_model._data.memory_usage(index=True, deep=True).sum()) * 2
-        + 8192
-        + extra
-    )
-    if not sheet._accept(estimated):
-        return False
     spans = [(labels.index(key), 1) for key in owned]
     data_edit = None
     if spans:
-        if not sheet.remove_spans(spans, columns=True):
+        if not sheet.remove_spans(spans, columns=True, history_overhead=extra, result_edit=True):
             return False
         data_edit = sheet._history[sheet._cursor - 1]
 
@@ -524,7 +602,7 @@ def clear_fits(plot):
         "撤销拟合",
         lambda: replay(prior, False),
         lambda: replay(empty, True),
-        (data_edit.size if data_edit else 0) + extra,
+        data_edit.size if data_edit else extra,
     )
     if data_edit is not None:
         sheet._history[sheet._cursor - 1] = edit
@@ -547,7 +625,9 @@ def refresh_records(plot, check_data=False):
             stale = False
             if check_data:
                 cfg = record["settings"]
-                key = (tuple(cfg["columns"]), tuple(cfg["domain"]), cfg["use_domain"])
+                options = cfg.get("fit_options", {})
+                key = (tuple(cfg["columns"]), tuple(cfg["domain"]), cfg["use_domain"],
+                       tuple(options.get("rows", ())), options.get("weight"), options.get("weight_column"))
                 if key not in source_cache:
                     source_cache[key] = record_source_hash(plot.model, record)
                 stale = source_cache[key] != record["source_hash"]
@@ -571,6 +651,33 @@ def format_value(value):
     return "不可计算" if value is None or not np.isfinite(value) else f"{value:.10g}"
 
 
+def linear_x_intercept(slope, intercept):
+    if not slope:
+        return None
+    crossing = -intercept / slope
+    return crossing if np.isfinite(crossing) else None
+
+
+def record_features(record):
+    features = dict(record.get("features", {}))
+    preset = record["settings"]["preset"]
+    params = record["parameters"]
+    if preset == "linear" and {"slope", "intercept"} <= params.keys():
+        features.setdefault("x_intercept", linear_x_intercept(
+            params["slope"]["value"], params["intercept"]["value"]))
+    if preset in {"sine", "damped_sine"} and "amplitude" in params:
+        amplitude = abs(params["amplitude"]["value"])
+        if preset == "sine":
+            features.setdefault("peak_to_peak", 2 * amplitude)
+            if "offset" in params:
+                baseline = params["offset"]["value"]
+                features.setdefault("sine_maximum", baseline + amplitude)
+                features.setdefault("sine_minimum", baseline - amplitude)
+        else:
+            features.setdefault("envelope_span_at_origin", 2 * amplitude)
+    return features
+
+
 def record_text(record):
     stats = record["statistics"]
     lines = [
@@ -583,10 +690,11 @@ def record_text(record):
     ]
     for name, p in record["parameters"].items():
         lines.append(
-            f"{name}: {format_value(p['value'])} ± {format_value(p['stderr'])} {p.get('unit', '')}"
+            f"{parameter_label(name, record['settings']['preset'])}: {format_value(p['value'])} ± {format_value(p['stderr'])} {p.get('unit', '')}"
         )
-    for name, value in record["features"].items():
-        lines.append(f"{name}: {format_value(value)}")
+    for name, value in record_features(record).items():
+        unit = parameter_unit(record["settings"]["preset"], name, record["units"])
+        lines.append(f"{parameter_label(name)}: {format_value(value)}" + (f" {unit}" if unit else ""))
     return "\n".join(lines)
 
 
@@ -604,7 +712,9 @@ class FitResultTab(QtWidgets.QWidget):
         self.ui = SimpleNamespace()
         root = QtWidgets.QVBoxLayout(self)
         root.setContentsMargins(5, 4, 5, 4)
-        actions = QtWidgets.QHBoxLayout()
+        from tailor.choice_buttons import FlowLayout
+
+        self.result_actions = FlowLayout()
         self.action_buttons = {}
         for title, callback in (
             ("重新拟合", self.refit),
@@ -615,19 +725,27 @@ class FitResultTab(QtWidgets.QWidget):
             ("参数 CSV…", self.export),
         ):
             b = QtWidgets.QPushButton(title)
+            b.setFixedHeight(30)
             b.clicked.connect(callback)
             self.action_buttons[title] = b
             if title == "另存为新结果":
                 b.setToolTip(
                     "保留本结果，使用本模型设置重新拟合当前源数据，生成独立结果列与结果页"
                 )
-            actions.addWidget(b)
-        actions.addStretch()
-        root.addLayout(actions)
+            self.result_actions.addWidget(b)
+        root.addLayout(self.result_actions)
         self.panel = FoldPanel(self)
         root.addWidget(self.panel)
-        from tailor.result_information import ResultInformation, result_plot
+        from tailor.result_information import ResultInformation, arrange_result_columns, result_plot
         self.information = ResultInformation('拟合结果', self)
+        self.information.groups = (
+            ("详细统计", "Detailed statistics",
+             {"adjusted_r2", "sse", "nvarys", "dof", "redchi"}.__contains__),
+            ("计算信息", "Calculation details",
+             {"range", "source_rows", "selected_rows", "batch_mode",
+              "created", "weight", "evaluations", "message"}.__contains__),
+        )
+        self.information.open_groups.update(range(len(self.information.groups)))
         from tailor.result_information import fit_rows
         self.information.provider = lambda language: fit_rows(self.record, language)
         self.overview = QtWidgets.QLabel()
@@ -637,7 +755,7 @@ class FitResultTab(QtWidgets.QWidget):
         self.parameters = QtWidgets.QTableWidget()
         self.parameters.setColumnCount(7)
         self.parameters.setHorizontalHeaderLabels(
-            ["参数", "值", "标准误", "单位", "下界", "上界", "固定"]
+            ["参数", "初值", "拟合值", "单位", "下界", "上界", "状态"]
         )
         self.parameters.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.parameters.horizontalHeader().setSectionResizeMode(
@@ -658,9 +776,10 @@ class FitResultTab(QtWidgets.QWidget):
         self.ui.plot_widget = self.residual
         for legacy in (self.overview, self.stats, self.features):
             legacy.setParent(self); legacy.hide()
-        self.panel.add_section("结果信息", self.information, True)
-        self.panel.add_section("参数详情", self.parameters, True)
-        self.panel.add_section("残差", stack(self.residual_note, self.residual), False)
+        main = self.panel.add_section("主要结果", self.information, True)
+        bounds = self.panel.add_section("参数约束", self.parameters)
+        residual = self.panel.add_section("残差图", stack(self.residual_note, self.residual))
+        arrange_result_columns(self.panel, self.information, main, bounds, residual)
         self.set_record(record)
 
     def set_record(self, record):
@@ -672,12 +791,12 @@ class FitResultTab(QtWidgets.QWidget):
         for row, (name, p) in enumerate(record["parameters"].items()):
             cells = [
                 parameter_label(name, record["settings"]["preset"]),
+                format_value(record["settings"].get("initial", {}).get(name, {}).get("value")),
                 format_value(p["value"]),
-                format_value(p["stderr"]),
                 p.get('unit', parameter_unit(record['settings']['preset'], name, record['units'])) or '未指定',
                 str(p["min"]),
                 str(p["max"]),
-                "是" if not p["vary"] else "否",
+                "约束派生" if p.get("expr") else "自由" if p["vary"] else "固定",
             ]
             for col, value in enumerate(cells):
                 item = QtWidgets.QTableWidgetItem(value)
@@ -690,24 +809,25 @@ class FitResultTab(QtWidgets.QWidget):
             f"R²：{format_value(s['r2'])}    调整 R²：{format_value(s['adjusted_r2'])}\n"
             f"RMSE：{format_value(s['rmse'])}    残差平方和：{format_value(s['sse'])}\n"
             + (
-                f"Y 误差加权 χ²：{format_value(record['chisqr'])}    约化 χ²：{format_value(record['redchi'])}"
-                if record["settings"]["columns"][3]
+                f"加权 χ²：{format_value(record['chisqr'])}    约化 χ²：{format_value(record['redchi'])}"
+                if record_weight_mode(record) != "none"
                 else "未加权最小二乘；R² 与 RMSE 按原始 Y 残差计算"
             )
         )
         units = record["units"]
         lines = []
-        for key, value in record["features"].items():
+        features = record_features(record)
+        for key, value in features.items():
             unit = parameter_unit(record['settings']['preset'], key, units)
             lines.append(f"{parameter_label(key)}：{format_value(value)} {unit}")
         if not lines:
             lines = ["斜率、截距、系数或时间常数见上方参数表。"]
         note = ""
-        if record["features"]:
+        if features:
             note = "\n派生特征暂未传播标准误。"
-            if any(key.endswith("area") for key in record["features"]):
+            if any(key.endswith("area") for key in features):
                 note += "峰面积单位为 X 单位 × Y 单位。"
-            if "frequency_cycles" in record["features"]:
+            if "frequency_cycles" in features:
                 note += "频率单位为 1/X 单位。"
         self.features.setText("\n".join(lines) + note)
         self.residual.clear()
@@ -729,15 +849,17 @@ class FitResultTab(QtWidgets.QWidget):
         from tailor.result_language import parameter_name, section_language
         self.information.set_language(language)
         english = self.information.language == 'en'
-        section_language(self.panel, {'结果信息':'Result information','参数详情':'Parameter details','残差':'Residuals'}, self.information.language)
+        section_language(self.panel, {'主要结果':'Main results','参数约束':'Parameter bounds','残差图':'Residual plot'}, self.information.language)
         self.parameters.setHorizontalHeaderLabels(
-            ['Parameter','Value','Standard error','Unit','Lower bound','Upper bound','Fixed'] if english else
-            ['参数','值','标准误','单位','下界','上界','固定'])
+            ['Parameter','Initial','Fit value','Unit','Lower bound','Upper bound','Status'] if english else
+            ['参数','初值','拟合值','单位','下界','上界','状态'])
         for row, (name, parameter) in enumerate(self.record['parameters'].items()):
             self.parameters.item(row,0).setText(parameter_name(name,self.record['settings']['preset']) if english else parameter_label(name,self.record['settings']['preset']))
             unit = parameter.get('unit', parameter_unit(self.record['settings']['preset'],name,self.record['units']))
             self.parameters.item(row,3).setText(unit or ('Not specified' if english else '未指定'))
-            self.parameters.item(row,6).setText(('No' if parameter['vary'] else 'Yes') if english else ('否' if parameter['vary'] else '是'))
+            status = 'derived' if parameter.get('expr') else 'free' if parameter['vary'] else 'fixed'
+            self.parameters.item(row,6).setText(
+                status.title() if english else {'derived':'约束派生', 'free':'自由', 'fixed':'固定'}[status])
         actions = {'重新拟合':'Refit','另存为新结果':'Save as new result','定位源表':'Locate source sheet',
                    '定位源图':'Locate source plot','复制结果':'Copy results','参数 CSV…':'Parameters CSV…'}
         for title, button in self.action_buttons.items():
@@ -781,8 +903,14 @@ class FitResultTab(QtWidgets.QWidget):
     def locate_plot(self):
         from tailor.native_panels import show_document
 
-        show_document(self.main_window, self.plot)
-        self.plot.property_tabs.setCurrentIndex(next(i for i in range(self.plot.property_tabs.count()) if self.plot.property_tabs.tabText(i) == '拟合'))
+        host = getattr(self.plot, "_fit_host", None)
+        if host is not None and not getattr(host, "_graph_disposed", False):
+            show_document(self.main_window, host)
+            host.fit_router.select_source(self.plot)
+            host.property_tabs.setCurrentWidget(host.fit_router)
+        else:
+            show_document(self.main_window, self.plot)
+            self.plot.property_tabs.setCurrentWidget(self.plot.fit_actions.page)
 
     def refit(self):
         if self.main_window.data_operation_busy():
@@ -791,6 +919,7 @@ class FitResultTab(QtWidgets.QWidget):
         restore_settings(self.plot, self.record)
         self.plot.active_fit_id = self.record["id"]
         self.locate_plot()
+        self.plot.fit_actions.modify_id = self.record["id"]
         self.plot.perform_fit()
 
     def save_new(self):
@@ -800,6 +929,7 @@ class FitResultTab(QtWidgets.QWidget):
         restore_settings(self.plot, self.record)
         self.plot.active_fit_id = None
         self.locate_plot()
+        self.plot.fit_actions.clear_selection()
         self.plot.perform_fit()
 
     def copy_result(self):
@@ -811,7 +941,7 @@ class FitResultTab(QtWidgets.QWidget):
 
     def export(self):
         values = {name: p["value"] for name, p in self.record["parameters"].items()}
-        values.update(self.record["features"])
+        values.update(record_features(self.record))
         self.plot.preset_controls.write_result_csv(
             {
                 "parameter": list(values),
@@ -829,9 +959,24 @@ def restore_settings(plot, record):
     from tailor.plot_model import Parameter
 
     cfg = record["settings"]
+    control=plot.__dict__.get('preset_controls')
+    if control is not None:
+        control.initial.clear();control.live_fit.clear();control.manual_family=None;control.manual_peaks.reset()
     model = plot.model
     model.x_col, model.y_col, model.x_err_col, model.y_err_col = cfg["columns"]
     model.fit_preset_key = cfg["preset"]
+    model.fit_solver = dict(cfg.get("solver", {}))
+    model.fit_options = copy.deepcopy(cfg.get("fit_options", {}))
+    model.linear_slope = cfg.get("linear_slope")
+    plot.presentation.extra_settings["fit_options"] = copy.deepcopy(model.fit_options)
+    plot.presentation.extra_settings["linear_slope"] = model.linear_slope
+    plot.presentation.extra_settings["fit_solver"] = dict(model.fit_solver)
+    model.linear_point = tuple(cfg["linear_point"]) if cfg.get("linear_point") is not None else None
+    model.linear_constraint = (cfg.get("linear_constraint") or "point") if model.linear_point is not None else None
+    plot.presentation.extra_settings["linear_point"] = cfg.get("linear_point")
+    crossing = cfg.get("linear_intercept")
+    model.linear_intercept = tuple(crossing) if crossing is not None else None
+    plot.presentation.extra_settings["linear_intercept"] = crossing
     model.update_model_expression(cfg["expression"], use_column_ids=True)
     model._parameters = {
         name: Parameter(name=name, **values) for name, values in cfg["initial"].items()
@@ -842,6 +987,8 @@ def restore_settings(plot, record):
     plot.preset_controls.sync_model()
     plot.update_model_widget()
     plot.update_fit_domain_from_model()
+    if hasattr(plot, "sync_fit_range_mode"):
+        plot.sync_fit_range_mode(restored=True)
 
 
 def parameter_label(name, preset=None):
@@ -854,13 +1001,16 @@ def parameter_label(name, preset=None):
         return prefix + (
             "峰面积"
             if preset and ("gaussian" in preset or "lorentzian" in preset)
-            else "振幅"
-            if preset in {"sine", "damped_sine"}
+            else "参考振幅 A₀" if preset == "damped_sine"
+            else "振幅 A"
+            if preset == "sine"
             else "幅度"
         )
     return prefix + {
         "slope": "斜率",
-        "intercept": "截距",
+        "smooth": "平滑强度",
+        "intercept": "纵轴截距" if preset == "linear" else "截距",
+        "x_intercept": "横轴截距",
         "amplitude": "幅度／峰面积",
         "sigma": "宽度 σ",
         "center": "峰位",
@@ -874,4 +1024,17 @@ def parameter_label(name, preset=None):
         "decay": "时间常数 τ",
         "origin": "时间原点",
         "offset": "常数基线",
-    }.get(name, name)
+        "baseline_slope": "基线斜率",
+        "start": "衰减起点",
+        "low": "初端平台",
+        "high": "末端平台",
+        "midpoint": "半响应位置",
+        "hill": "Hill 系数",
+        "width": "过渡宽度",
+        "half_life": "半衰期",
+        "peak_to_peak": "理论峰峰值",
+        "sine_maximum": "理论波峰",
+        "sine_minimum": "理论波谷",
+        "envelope_span_at_origin": "参考原点的包络宽度（2|A₀|）",
+    }.get(name, f"时间常数 τ{ name[5:] }" if re.fullmatch(r"decay[1-3]", name) else
+          f"振幅 { name[9:] }" if re.fullmatch(r"amplitude[1-3]", name) else name)

@@ -1,0 +1,58 @@
+[
+  {
+    "id": "okabe_ito",
+    "name": "Okabe-Ito 色盲友好",
+    "description": "Nature 推荐的国际色盲无障碍 7 色方案，适合通用多曲线对比。",
+    "kind": "categorical",
+    "colors": ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#1F2937"]
+  },
+  {
+    "id": "npg",
+    "name": "NPG (Nature 期刊)",
+    "description": "Nature Publishing Group 经典科研色板，通透耐看。",
+    "kind": "categorical",
+    "colors": ["#E64B35", "#4DBBD5", "#00A087", "#3C5488", "#F39B7F", "#8491B4", "#91D1C2"]
+  },
+  {
+    "id": "aaas",
+    "name": "AAAS (Science 期刊)",
+    "description": "Science / AAAS 期刊配色，适合综合自然科学论文。",
+    "kind": "categorical",
+    "colors": ["#3B4992", "#EE0000", "#008B45", "#631879", "#008280", "#BB0021", "#5F559B"]
+  },
+  {
+    "id": "lancet",
+    "name": "Lancet 医学顶刊",
+    "description": "Lancet 生物医学与临床统计经典配色。",
+    "kind": "categorical",
+    "colors": ["#00468B", "#ED0000", "#42B540", "#0099B4", "#925E9F", "#FDAF91", "#AD002A"]
+  },
+  {
+    "id": "viridis",
+    "name": "Viridis 感知均匀序列",
+    "description": "感知均匀连续色阶，适合温度、浓度或偏压扫描曲线。",
+    "kind": "sequential",
+    "colors": ["#440154", "#414487", "#2A788E", "#22A884", "#7AD151", "#D8B70A"]
+  },
+  {
+    "id": "focus_blue",
+    "name": "聚焦主蓝 + 中性灰",
+    "description": "突出 1 条主结论曲线，其余对照曲线退为克制中性灰阶。",
+    "kind": "focus",
+    "colors": ["#135D9E", "#8E9BA6", "#AEB8C2", "#CBD4DC", "#64748B", "#475569"]
+  },
+  {
+    "id": "focus_crimson",
+    "name": "聚焦砖红 + 中性灰",
+    "description": "用深砖红锁定实验组/异常峰，其余对照曲线使用灰阶陪衬。",
+    "kind": "focus",
+    "colors": ["#C02942", "#8E9BA6", "#AEB8C2", "#CBD4DC", "#64748B", "#475569"]
+  },
+  {
+    "id": "dark_soft",
+    "name": "深色柔光高可读",
+    "description": "专为暗色大屏与深色主题调校的低刺眼高亮柔光色板。",
+    "kind": "dark",
+    "colors": ["#38BDF8", "#FB923C", "#34D399", "#C084FC", "#F472B6", "#FACC15"]
+  }
+]

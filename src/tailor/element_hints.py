@@ -7,6 +7,8 @@ def target_caption(doc, chosen):
     from tailor.column_titles import display
 
     kind, key = chosen
+    if kind == "rows":
+        return "所选行"
     if kind == "columns":
         labels = list(doc.model.columnLabels())
         names = [display(doc.model, labels[i]) for i in doc.column_preferences.columns()
@@ -24,6 +26,9 @@ def target_caption(doc, chosen):
         from tailor.element_actions import bulk_curve_targets
         sources, fits = bulk_curve_targets(doc)
         return f"全部曲线（{len(sources) + len(fits)}项）"
+    if kind == "measurement":
+        reference = doc.measurements.record(*key)
+        return doc.measurements.caption(key[0], reference) if reference else "参考对象"
     if kind == "annotation":
         from tailor.annotations import annotation_caption
         record = next((r for r in doc.annotations.records if r["id"] == key), None)

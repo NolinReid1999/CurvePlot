@@ -1,6 +1,7 @@
 """Recoverable .cur copies using the existing detached snapshot writer."""
 import uuid
 import json
+import sys
 from datetime import datetime
 from pathlib import Path
 from PySide6 import QtCore, QtWidgets
@@ -20,6 +21,23 @@ def entries():
         except OSError:
             continue
     return [path for _,path in sorted(found, reverse=True)]
+
+
+def project_title(path):
+    """Read UTF-8 recovery labels, retaining older Windows ANSI sidecars."""
+    try:
+        raw = path.with_suffix('.json').read_bytes()
+        try:
+            text = raw.decode('utf-8')
+        except UnicodeDecodeError:
+            if sys.platform != 'win32':
+                raise
+            text = raw.decode('mbcs')
+        metadata = json.loads(text)
+        title = metadata.get('project') if isinstance(metadata, dict) else None
+        return title if isinstance(title, str) and title else '恢复快照'
+    except (OSError, ValueError):
+        return '恢复快照'
 
 
 class Inventory(QtCore.QObject):
@@ -95,7 +113,8 @@ class Recovery(QtCore.QObject):
             self.saved_revision = self.revision
             self.last_error = ''
             try:
-                self.job.filename.with_suffix('.json').write_text(json.dumps({'project': self.owner.project_name}, ensure_ascii=False))
+                self.job.filename.with_suffix('.json').write_text(
+                    json.dumps({'project': self.owner.project_name}, ensure_ascii=False), encoding='utf-8')
             except OSError:
                 pass
             own = [p for p in entries() if p.name.startswith(self.token + '-')]

@@ -1,0 +1,5 @@
+winrt-Windows.ApplicationModel==3.2.1
+winrt-Windows.Foundation==3.2.1
+winrt-Windows.Foundation.Collections==3.2.1
+winrt-Windows.Services.Store==3.2.1
+winrt-Windows.System==3.2.1

@@ -1,0 +1,4 @@
+# Windows x64 environment tested for this port. Install the local editable
+# package separately with --no-deps (see setup_windows.ps1); Briefcase belongs
+# to the upstream alternative build chain, rather than this PyInstaller build.
+-r packaging/windows-requirements.txt

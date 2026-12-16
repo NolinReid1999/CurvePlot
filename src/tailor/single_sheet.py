@@ -1,8 +1,9 @@
-"""One visible worksheet; append imports and migrate old sheets without losing rows."""
+"""Replace or append worksheet data and migrate older multi-sheet projects."""
 
 import copy
 import json
 import re
+from types import SimpleNamespace
 
 from PySide6 import QtCore
 
@@ -12,83 +13,263 @@ from tailor.qdata_model import QDataModel
 def overwrite_import(sheet, data, origin=""):
     """Import at A, preserving positional identities and one structural undo."""
     model = sheet.model
-    keys = []
+    from tailor.element_actions import combine, remove_column_graphs, rollback
+    from tailor.result_pages import delete_fit, refresh_processing
+    from tailor.spreadsheet_model import Edit
+
+    history = list(model._history[:model._cursor])
+    previous = list(model.columnLabels())
+    incoming = list(data.get_column_labels())
+    if not incoming or not data.num_rows():
+        raise ValueError("新文件没有可导入的数据，已保留原表。")
+    removed = set(previous[len(incoming):])
+    keys = previous[:len(incoming)]
 
     def apply():
+        target = model.data_model
+        for _ in range(len(incoming) - len(keys)):
+            keys.append(target._create_new_column_label())
+        replacement = data._data.copy()
+        replacement.columns = keys
+        target._data = replacement.reset_index(drop=True)
+        target._hidden_rows.clear()
+        target._cell_formulas.clear()
+        target._cell_errors.clear()
+        target._calculated_column_expression.clear()
+        target._is_calculated_column_valid.clear()
+        target._excluded.clear()
+        target._col_names.clear()
+        model._metadata.clear()
+        for i, (old, key) in enumerate(zip(incoming, keys, strict=True)):
+            original = data.get_column_name(old)
+            base = data.normalize_column_name(original) or "Column"
+            name, n = base, 2
+            while name in target._col_names.values():
+                name = f"{base}_{n}"
+                n += 1
+            target._col_names[key] = name
+            model._metadata[key] = {
+                "source": origin if i == 0 else json.dumps({"import": origin, "result_x": keys[0]}, ensure_ascii=False),
+                "import_name": original, "comment": original,
+                "role": "X" if i == 0 else "Y" if i == 1 else "none",
+                "format": "numeric" if data._data[old].dtype.kind in "biufc" else "text",
+            }
+
+    def replace():
         model.beginResetModel()
         try:
-            target = model.data_model
-            while model.columnCount() < data.num_columns():
-                target.insert_columns(model.columnCount(), 1)
-            keys.extend(list(model.columnLabels())[:data.num_columns()])
-            rows = max(model.rowCount(), data.num_rows()) if model.columnCount() > len(keys) else data.num_rows()
-            target._data = target._data.reindex(range(rows))
-            # Free only overwritten names before normalizing the incoming ones.
-            for key in keys:
-                target._col_names.pop(key, None)
-                target._calculated_column_expression.pop(key, None)
-                target._is_calculated_column_valid.pop(key, None)
-                target._excluded.pop(key, None)
-            for i, (old, key) in enumerate(zip(data.get_column_labels(), keys)):
-                original = data.get_column_name(old)
-                base = data.normalize_column_name(original) or "Column"
-                name, n = base, 2
-                while name in target._col_names.values():
-                    name = f"{base}_{n}"
-                    n += 1
-                target._col_names[key] = name
-                target._data[key] = data._data[old].reset_index(drop=True).reindex(range(rows))
-                model._metadata[key] = {
-                    "source": origin if i == 0 else json.dumps({"import": origin, "result_x": keys[0]}, ensure_ascii=False),
-                    "import_name": original, "comment": original,
-                    "role": "X" if i == 0 else "Y" if i == 1 else "none",
-                    "format": "numeric" if data._data[old].dtype.kind in "biufc" else "text",
-                }
-            target.recalculate_all_columns()
+            apply()
         finally:
             model.endResetModel()
 
-    if not model._structural("从A列覆盖导入", apply):
-        raise ValueError("导入超过撤销内存上限，未覆盖原数据。")
+    try:
+        for plot in sheet.main_window.get_plots():
+            if plot.data_sheet is sheet:
+                for record in tuple(plot.fit_records):
+                    delete_fit(SimpleNamespace(plot=plot, record=record), delete_data=False)
+        remove_column_graphs(sheet.main_window, sheet, removed)
+        if not model._structural("替换工作表数据", replace):
+            raise ValueError("导入超过撤销内存上限，已保留原表。")
+    except Exception:
+        rollback(model, history)
+        raise
+    edit = model._history[model._cursor - 1]
+
+    def sync(action):
+        if action() is False:
+            return False
+        refresh_processing(sheet.main_window)
+        return True
+
+    model._history[model._cursor - 1] = Edit(
+        edit.label, lambda: sync(edit.backward), lambda: sync(edit.forward), edit.size
+    )
+    combine(model, history, "导入并替换工作表数据")
+    refresh_processing(sheet.main_window)
     sheet._last_imported_keys = keys
     return keys
 
 
-def append_import(sheet, data, origin=""):
+def insert_import_x(sheet):
+    """Reserve the actual col1 identifier for a new empty X column."""
+    from tailor.analysis_records import input_references, input_signature, records, stale
+    from tailor.column_identity import ColumnKeyChange
+    from tailor.result_pages import refresh_processing
+    from tailor.spreadsheet_model import Edit
+
     model = sheet.model
-    mapping = {}
+    data = model.data_model
+    existing = set(model.columnLabels())
+    key = "col1"
+    forward = backward = None
+    previous_results = {}
+    if key in existing:
+        counter = data._new_col_num + 1
+        replacement = f"col{counter}"
+        while replacement in existing:
+            counter += 1
+            replacement = f"col{counter}"
+        forward = ColumnKeyChange(sheet, key, replacement)
+        backward = ColumnKeyChange(sheet, replacement, key)
+        for record in records(sheet.main_window):
+            recipe = record["recipe"]
+            try:
+                refs = input_references(sheet.main_window, recipe)
+            except (KeyError, ValueError, TypeError):
+                continue
+            mapped = forward.payload(refs)
+            if (mapped != refs or forward.payload(recipe, sheet.id) != recipe) and not stale(sheet.main_window, record):
+                previous_results[recipe["id"]] = mapped
+
+    def reseal_processing():
+        if not previous_results:
+            return
+        cache = {}
+        for metadata in model._metadata.values():
+            try:
+                payload = json.loads(metadata.get("source", ""))
+                recipe = payload.get("recipe")
+            except (ValueError, AttributeError, TypeError):
+                continue
+            if not recipe or recipe["id"] not in previous_results:
+                continue
+            if recipe["id"] not in cache:
+                cache[recipe["id"]] = input_signature(sheet.main_window, recipe, refs=previous_results[recipe["id"]])
+            recipe["signature"] = cache[recipe["id"]]
+            metadata["source"] = json.dumps(payload, ensure_ascii=False)
+
+    def insert():
+        model.beginResetModel()
+        try:
+            if forward is not None:
+                data._new_col_num = counter
+                forward.worksheet()
+            else:
+                data._new_col_num = max(1, data._new_col_num)
+            names = set(data._col_names.values())
+            name, suffix = key, 2
+            while name in names:
+                name = f"{key}_{suffix}"
+                suffix += 1
+            data._data.insert(0, key, float("nan"))
+            data._col_names[key] = name
+            for entry in model._metadata.values():
+                if entry.get("role") == "X":
+                    entry["role"] = "none"
+            model._metadata[key] = {"role": "X"}
+            reseal_processing()
+        finally:
+            model.endResetModel()
+
+    if not model._structural("在最左侧添加列并作为X", insert,
+                             changed_columns={key}, result_columns=1):
+        return False
+    if forward is not None:
+        forward.plots()
+        base_edit = model._history[model._cursor - 1]
+
+        def undo():
+            if sheet.main_window.get_plots_which_use_columns(sheet, [key]):
+                model.editRejected.emit("新增 X 列仍被图形引用，请先移除相关图形。")
+                return False
+            backward.plots()
+            if base_edit.backward() is False:
+                forward.plots()
+                return False
+            refresh_processing(sheet.main_window)
+            return True
+
+        def redo():
+            if base_edit.forward() is False:
+                return False
+            forward.plots()
+            refresh_processing(sheet.main_window)
+            return True
+
+        model._history[model._cursor - 1] = Edit(base_edit.label, undo, redo, base_edit.size)
+    refresh_processing(sheet.main_window)
+    sheet.main_window.mark_project_dirty()
+    return True
+
+
+def append_import(sheet, data, origin="", *, columns=None, use_header=True):
+    from tailor.column_titles import letters
+
+    model = sheet.model
+    target = model.data_model
     added = []
+    incoming = list(data.get_column_labels())
+    placeholders = []
+    if columns is not None:
+        if any(not 0 <= index < len(incoming) for index in columns):
+            raise ValueError("所选列不存在，已保留原工作表。")
+        incoming = [incoming[index] for index in columns]
+        if not incoming:
+            sheet._last_imported_keys = []
+            return []
+        if any(not data._data[key].notna().any() for key in incoming):
+            raise ValueError("所选列中包含空列，已保留原工作表。")
+        formula_columns = {address.rsplit(":", 1)[0] for address in target._cell_formulas}
+        formula_columns.update(ref[0] for record in target._cell_formulas.values()
+                               for ref in record["refs"].values())
+        for position, (key, name, default_role) in enumerate(
+            zip(model.columnLabels()[:2], ("x", "y"), ("X", "Y"))
+        ):
+            metadata = model._metadata.get(key, {})
+            defaults = {"role": default_role, "title": letters(position)}
+            if (model.columnName(position) != name
+                or any(value and value != defaults.get(field)
+                       for field, value in metadata.items())
+                or target._data[key].notna().any()
+                or target._excluded.get(key)
+                or target.is_calculated_column(key)
+                or key in formula_columns
+                or sheet.main_window.get_plots_which_use_columns(sheet, [key])
+                or sheet.main_window.get_columns_which_use_columns(sheet, [key])):
+                continue
+            placeholders.append(position)
+            if len(placeholders) == len(incoming):
+                break
 
     def apply():
         rows = max(model.rowCount(), data.num_rows())
         if rows > model.rowCount():
             QDataModel.insertRows(model, model.rowCount(), rows - model.rowCount())
-        for old in data.get_column_labels():
-            column = model.columnCount()
-            QDataModel.insertColumns(model, column, 1)
+        first = model.columnCount()
+        extra = len(incoming) - len(placeholders)
+        if extra:
+            QDataModel.insertColumns(model, first, extra)
+        destinations = [*placeholders, *range(first, first + extra)]
+        written = {model.columnLabel(column) for column in destinations}
+        occupied = {name for key, name in target._col_names.items() if key not in written}
+        for column, old in zip(destinations, incoming, strict=True):
             key = model.columnLabel(column)
-            mapping[old] = key
             added.append(key)
             original = data.get_column_name(old)
-            name = model.data_model.normalize_column_name(original) or "Column"
-            base = name
-            n = 2
-            while name in model.data_model._col_names.values():
+            display_name = original if use_header else letters(column)
+            base = target.normalize_column_name(display_name) or "Column"
+            name, n = base, 2
+            while name in occupied:
                 name = f"{base}_{n}"
                 n += 1
-            model.data_model._col_names[key] = name
-            model.data_model._data[key] = (
+            occupied.add(name)
+            role = model.column_metadata(column)["role"] if column in placeholders else "none"
+            target._col_names[key] = name
+            target._data[key] = (
                 data._data[old].reset_index(drop=True).reindex(range(rows))
             )
-            model._metadata[key] = {
+            metadata = {
                 "source": origin,
                 "import_name": original,
-                "role": "X" if len(added) == 1 else "Y",
+                "role": role if columns is not None else "X" if len(added) == 1 else "Y",
                 "format": "numeric"
                 if data._data[old].dtype.kind in "biufc"
                 else "text",
             }
-        if added:
+            if columns is not None:
+                metadata["comment"] = display_name
+            model._metadata[key] = metadata
+        if added and columns is None:
             for key in added[1:]:
                 model._metadata[key]["source"] = json.dumps(
                     {"import": origin, "result_x": added[0]}, ensure_ascii=False

@@ -12,7 +12,7 @@ def letters(column):
 def title(model, key):
     labels = list(model.columnLabels())
     if key not in labels:
-        return ""
+        return remark(model, key)
     column = labels.index(key)
     return model.column_metadata(column).get("title", letters(column))
 
@@ -80,11 +80,20 @@ def display(model, key):
 
 
 def remark(model, key):
+    from tailor.data_model import ROW_NUMBER_COLUMN
+
+    if key == ROW_NUMBER_COLUMN:
+        return model.data_model.get_column_name(key)
     keys = list(model.columnLabels())
     if key not in keys:
         return ""
     meta = model.column_metadata(keys.index(key))
     return meta.get("comment") or meta["name"]
+
+
+def unit(model, key):
+    keys = list(model.columnLabels())
+    return model.column_metadata(keys.index(key))["unit"] if key in keys else ""
 
 
 def metadata_changed(sheet, key):
@@ -108,6 +117,8 @@ def metadata_changed(sheet, key):
     for i in range(tabs.count()):
         doc=tabs.widget(i)
         for attr in ("processing_controls","advanced_controls"):
+            if attr in getattr(doc, "_table_panel_placeholders", {}):
+                continue
             control=getattr(doc,attr,None)
             if control is not None and shiboken6.isValid(control):
                 if hasattr(control,"sync_objects_text"):

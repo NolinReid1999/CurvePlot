@@ -4,7 +4,7 @@ import pyqtgraph as pg
 from PySide6 import QtCore, QtWidgets
 
 from tailor.compact_controls import point_selection_grid, toggle_button
-from tailor.point_inspector import PointInspector
+from tailor.point_inspector import PointInspector, PointDetails
 
 
 class OverlayInspector(QtWidgets.QWidget):
@@ -36,7 +36,7 @@ class OverlayInspector(QtWidgets.QWidget):
         self.start_row = None
         self.selected_frame = None
         self.selected_coordinates = None
-        self.details = QtWidgets.QLabel("点击曲线附近；数值和行号始终来自源工作表。")
+        self.details = PointDetails("点击曲线附近；数值和行号始终来自源工作表。")
         self.details.setWordWrap(True)
         self.details.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.locate = QtWidgets.QPushButton("定位到原工作表")
@@ -50,6 +50,11 @@ class OverlayInspector(QtWidgets.QWidget):
         layout.addWidget(selection_buttons(self))
         plot.ui.plot_widget.scene().sigMouseClicked.connect(self.clicked)
         self.invalidate()
+        from tailor.application_events import install
+        install(self, (QtCore.QEvent.KeyPress,))
+
+    def eventFilter(self, watched, event, kind=None):
+        return PointInspector.eventFilter(self,watched,event,kind)
 
     def sync_mode(self, *args):
         PointInspector.sync_mode(self)

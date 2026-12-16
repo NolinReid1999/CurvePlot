@@ -16,6 +16,9 @@ def rows_for(data, keys):
 
 def remap_rows(data, order):
     inverse = {int(old): new for new, old in enumerate(order)}
+    from tailor.cell_formulas import remap_rows as remap_formulas
+    remap_formulas(data,inverse)
+    data._hidden_rows = {inverse[row] for row in data._hidden_rows if row in inverse}
     data._excluded = {
         key: {inverse[r] for r in values if r in inverse}
         for key, values in getattr(data, "_excluded", {}).items()

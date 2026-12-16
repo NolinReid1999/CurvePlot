@@ -16,7 +16,7 @@ class SaveCancelled(Exception):
 
 
 def write_snapshot(
-    snapshot, filename, cancelled=lambda: False, progress=lambda _: None
+    snapshot, filename, cancelled=lambda: False, progress=lambda _: None, *, fingerprint=False
 ):
     """Write the existing gzip/JSON format, preserving any prior destination.
 
@@ -81,9 +81,16 @@ def write_snapshot(
                     zipped.write(chunk.encode("utf-8"))
             raw.flush()
             os.fsync(raw.fileno())
+        saved_fingerprint = None
+        if fingerprint:
+            from tailor.ai.project_session import digest, identity
+
+            staged = Path(temporary)
+            saved_fingerprint = path.resolve(), identity(staged), digest(staged)
         checkpoint()
         os.replace(temporary, path)
         progress(100)
+        return saved_fingerprint
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -98,13 +105,17 @@ class ProjectWriter(QtCore.QThread):
         self.filename = Path(filename)
         self.outcome = None
         self.error = ""
+        self.capture_fingerprint = False
+        self.file_fingerprint = None
 
     def write(self):
-        write_snapshot(
+        options = {"fingerprint": True} if self.capture_fingerprint else {}
+        self.file_fingerprint = write_snapshot(
             self.snapshot,
             self.filename,
             self.isInterruptionRequested,
             self.progress.emit,
+            **options,
         )
 
     def run(self):
@@ -165,11 +176,13 @@ def write_excel_snapshot(
     import math
 
     import numpy as np
+    import pandas as pd
     from openpyxl import Workbook
     from openpyxl.cell import WriteOnlyCell
 
-    names = list(snapshot)
-    rows = len(snapshot[names[0]]) if names else 0
+    frame = pd.DataFrame(snapshot, copy=False)
+    names = list(frame.columns)
+    rows = len(frame)
     if rows > 1048575 or len(names) > 16384:
         raise ValueError("超出Excel单表行列上限，请选择CSV导出")
     path = Path(filename)
@@ -198,10 +211,10 @@ def write_excel_snapshot(
         if cancelled():
             raise SaveCancelled
         sheet.append(values(names))
-        for index in range(rows):
+        for index, row in enumerate(frame.itertuples(index=False, name=None)):
             if cancelled():
                 raise SaveCancelled
-            sheet.append(values(snapshot[name][index] for name in names))
+            sheet.append(values(row))
             if index % 4096 == 0:
                 progress(min(99, round(100 * index / max(1, rows))))
                 time.sleep(0.001)

@@ -183,6 +183,8 @@ def _populate(menu, window, title):
         action.setEnabled(False)
         return
     page = tabs.widget(index)
+    if hasattr(page, 'ensure_built'):
+        page.ensure_built()
     action = menu.addAction("打开" + title + "功能区")
     action.triggered.connect(lambda: tabs.setCurrentIndex(index))
     if title == "坐标轴":

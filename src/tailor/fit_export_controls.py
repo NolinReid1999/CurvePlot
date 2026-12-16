@@ -75,13 +75,14 @@ class FitExportControls(QtCore.QObject):
         self.choice.setEnabled(not self.all.isChecked())
         for button in self.buttons:button.setEnabled(bool(self.selected()))
 
-    def columns(self,kind):
-        selected=self.selected()
+    def columns(self,kind,selected=None):
+        if selected is None:selected=self.selected()
         rows=[]
         if kind=='parameters':
+            from tailor.fit_results import record_features
             for source,record,title in selected:
                 values={key:(p['value'],p.get('stderr')) for key,p in record['parameters'].items()}
-                values.update({key:(value,None) for key,value in record.get('features',{}).items() if value is None or isinstance(value,(int,float))})
+                values.update({key:(value,None) for key,value in record_features(record).items() if value is None or isinstance(value,(int,float))})
                 for name,(value,stderr) in values.items():
                     from tailor.analysis_units import parameter_unit
                     unit=record['parameters'].get(name,{}).get('unit',parameter_unit(record['settings']['preset'],name,record['units']))
@@ -97,6 +98,7 @@ class FitExportControls(QtCore.QObject):
                 model=copy.copy(source.model);cfg=record['settings']
                 model.x_col,model.y_col,model.x_err_col,model.y_err_col=cfg['columns']
                 model._fit_domain=tuple(cfg['domain']);model._use_fit_domain=cfg['use_domain']
+                model.fit_options = cfg.get('fit_options', {})
                 frame=fit_frame(model);fit=StoredFit(record,model)
                 x,y=frame.x.to_numpy(),frame.y.to_numpy()
                 predicted=np.asarray(fit.eval(**{model.x_col:x}),dtype=float)

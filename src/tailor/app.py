@@ -5,7 +5,6 @@ You can fit custom models to your data to estimate best-fit parameters.
 """
 
 import importlib.metadata
-import json
 import pathlib
 import platform
 import sys
@@ -17,12 +16,10 @@ from textwrap import dedent
 from typing import NamedTuple
 
 import click
-import httpx2
 import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
-import packaging
-from tailor import config, dialogs, project_files
+from tailor import config, dialogs
 from tailor.crash_diagnostics import valid_event
 from tailor.csv_format_dialog import (
     CSVFormatDialog,
@@ -49,9 +46,6 @@ class TabbedWidget(NamedTuple):
 
 MAX_RECENT_FILES = 5
 
-RELEASE_API_URL = "https://api.github.com/repos/davidfokkema/tailor/releases/latest"
-HTTP_TIMEOUT = 3
-
 TAILOR_PROJECT_FILTER = "Curve 项目 (*.cur)"
 CSV_FILE_FILTER = "CSV files (*.csv);;Text files (*.txt);;All files (*)"
 
@@ -75,17 +69,22 @@ class MainWindow(QtWidgets.QMainWindow):
 
     _is_dirty = False
 
-    def __init__(self, add_sheet=False):
+    def __init__(self, add_sheet=False, parent=None):
         """Initialize the class."""
 
-        super().__init__()
+        super().__init__(parent)
+        if parent is not None:
+            # QMainWindow's constructor adds Qt.Window even with a parent.
+            self.setWindowFlags(QtCore.Qt.Widget)
         self.ui = Ui_MainWindow()
         self.ui.setupUi(self)
         self.setWindowIcon(
             QtGui.QIcon(str(resources.files("tailor.resources") / "tailor.png"))
         )
 
-        if platform.system() == "Windows":
+        if parent is None and platform.system() == "Windows" and not getattr(
+            QtWidgets.QApplication.instance(), "_physicsplot_light_style", False
+        ):
             # On Windows, the Fusion style correctly handles dark mode
             QtWidgets.QApplication.instance().setStyle("fusion")
 
@@ -108,7 +107,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.ui.actionOpen.triggered.connect(self.open_project_dialog)
         self.ui.actionSave.triggered.connect(self.save_project_or_dialog)
         self.ui.actionSave_As.triggered.connect(self.save_as_project_dialog)
-        self.ui.actionCheck_for_updates.triggered.connect(self.check_for_updates)
         self.ui.actionImport_CSV.triggered.connect(self.import_csv)
         self.ui.actionExport_CSV.triggered.connect(self.export_csv)
         self.ui.actionPreview_Graph.triggered.connect(self.preview_graph)
@@ -624,6 +622,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 remove_fit_tab(self, tab.widget)
             elif hasattr(self, "window_mode"):
                 self.window_mode.forget(tab.widget)
+            if hasattr(self, "ai_mode"):
+                self.ai_mode.forget(tab.widget)
         close_idxs = [
             self.ui.tabWidget.indexOf(t.widget)
             for t in tabs
@@ -715,10 +715,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 if source not in documents:documents.append(source)
         if hasattr(self, "window_mode"):
             self.window_mode.reset()
+        if hasattr(self, "ai_mode"):
+            self.ai_mode.reset()
         from tailor.curve_controls import dispose_graph
         for doc in reversed(documents):
             if isinstance(doc,DataSheet):doc.model.clear_history()
-            if hasattr(getattr(doc,'ui',None),'plot_widget'):dispose_graph(doc)
+            if (doc.__dict__.get('_native_source_pending', False)
+                    or hasattr(doc.__dict__.get('ui'),'plot_widget')):
+                dispose_graph(doc)
         for name in ("_fit_result_page", "_processing_result_page"):
             notebook = getattr(self, name, None)
             if notebook is not None:
@@ -772,6 +776,8 @@ class MainWindow(QtWidgets.QMainWindow):
         files.
         """
         if current_sheet := self._on_data_sheet():
+            from tailor import project_files
+
             model = project_files.save_data_sheet(current_sheet)
             new_sheet = project_files.load_data_sheet(app=self, model=model)
             self.add_data_sheet(new_sheet)
@@ -783,6 +789,8 @@ class MainWindow(QtWidgets.QMainWindow):
         files. The plots use the new data sheet as the data source.
         """
         if current_sheet := self._on_data_sheet():
+            from tailor import project_files
+
             model = project_files.save_data_sheet(current_sheet)
             new_sheet = project_files.load_data_sheet(app=self, model=model)
             self.add_data_sheet(new_sheet)
@@ -802,6 +810,8 @@ class MainWindow(QtWidgets.QMainWindow):
         The plot is duplicated by leveraging code used to managing project files.
         """
         if current_plot := self._on_plot():
+            from tailor import project_files
+
             model = project_files.save_plot(current_plot)
             model.name = f"Plot {self._plot_num + 1}"
             new_plot = project_files.load_plot(
@@ -909,6 +919,8 @@ class MainWindow(QtWidgets.QMainWindow):
             filename: a string containing the filename to save to.
         """
         try:
+            from tailor import project_files
+
             project_files.save_project_to_path(self, filename)
         except Exception as exc:
             dialogs.show_exception(
@@ -1060,6 +1072,8 @@ class MainWindow(QtWidgets.QMainWindow):
             filename: a string containing the filename to load from.
         """
         try:
+            from tailor import project_files
+
             self.clear_all()
             project_files.load_project_from_path(self, filename)
         except Exception as exc:
@@ -1189,12 +1203,12 @@ class MainWindow(QtWidgets.QMainWindow):
                         dialogs.show_exception(
                             parent=self,
                             exc=exc,
-                            title="Unable to export graph.",
-                            text="This can happen if there is a bug in the application.",
+                            title="图形导出失败",
+                            text="无法生成导出文件。可查看技术详情了解原因。",
                         )
                 else:
                     dialogs.show_error_dialog(
-                        self, f"You didn't select a {suffix} file."
+                        self, f"请选择 {suffix} 格式的文件。"
                     )
 
     def _set_project_path(self, filename):
@@ -1275,116 +1289,6 @@ class MainWindow(QtWidgets.QMainWindow):
             if self.confirm_project_close_dialog():
                 self.load_project(filename)
 
-    def check_for_updates(self, silent=False):
-        """Check for new releases of Tailor.
-
-        Args:
-            silent (bool, optional): If there are no updates available, should
-                this method return silently? Defaults to False.
-        """
-        (
-            latest_version,
-            update_link,
-            release_notes_link,
-        ) = self.get_latest_version_and_update_link()
-        if latest_version is None:
-            msg = "You appear to have no internet connection or GitHub is down."
-        elif update_link is None:
-            msg = f"You appear to be on the latest version ({__version__}), great!"
-        else:
-            msg = dedent(
-                f"""\
-                <p>There is a new version available. You have version {__version__} and the latest
-                version is {latest_version}. You can download the new version using the link below.</p>
-
-                <p><a href={release_notes_link}>Release notes</a></p>
-                <p></p>
-                """
-            )
-        if silent and update_link is None:
-            # no updates, and asked to be silent
-            return
-        elif update_link is None:
-            dialog = QtWidgets.QMessageBox(parent=self)
-            dialog.setText("Updates")
-            dialog.setInformativeText(msg)
-            dialog.setStyleSheet("QLabel{min-width: 300px;}")
-            dialog.setStandardButtons(QtWidgets.QMessageBox.Ok)
-            dialog.exec()
-        else:
-            dialog = QtWidgets.QMessageBox(parent=self)
-            dialog.setText("Updates")
-            dialog.setInformativeText(msg)
-            dialog.setStyleSheet("QLabel{min-width: 300px;}")
-            dialog.setStandardButtons(
-                QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel
-            )
-
-            dialog.button(QtWidgets.QMessageBox.Ok).setText("Download Update")
-            dialog.button(QtWidgets.QMessageBox.Cancel).setText("Skip Update")
-
-            value = dialog.exec()
-            match value:
-                case QtWidgets.QMessageBox.Ok:
-                    # if app is in the main event loop, ask to quit so user can
-                    # install update
-                    QtWidgets.QApplication.instance().quit()
-                    # after possible 'save your project' dialogs, download update
-                    webbrowser.open(update_link)
-                    # if not, return with True to signal that the user wants the update
-                    return True
-                case QtWidgets.QMessageBox.Cancel:
-                    return False
-                case default:
-                    return None
-
-    def get_latest_version_and_update_link(self):
-        """Get latest version and link to latest release, if available.
-
-        Get the latest version of Tailor. If a new release is available, returns
-        a platform-specific download link. If there is no new release, returns
-        None.
-
-        Returns:
-            str: URL to download link or None.
-        """
-        try:
-            r = httpx2.get(RELEASE_API_URL, timeout=HTTP_TIMEOUT)
-        except httpx2.RequestError:
-            # no internet connection?
-            return None, None, None
-        else:
-            release_info = json.loads(r.read())
-            latest_version = release_info["name"]
-            if packaging.version.parse(latest_version) > packaging.version.parse(
-                __version__
-            ):
-                asset_urls = [a["browser_download_url"] for a in release_info["assets"]]
-                system, machine = platform.system(), platform.machine()
-                try:
-                    match system, machine:
-                        case ("Darwin", "arm64"):
-                            download_url = next(
-                                (u for u in asset_urls if "apple_silicon.dmg" in u),
-                                None,
-                            ) or next(u for u in asset_urls if ".dmg" in u)
-                        case ("Darwin", "x86_64"):
-                            download_url = next(
-                                (u for u in asset_urls if "intel.dmg" in u), None
-                            ) or next(u for u in asset_urls if ".dmg" in u)
-                        case ("Windows", *machine):
-                            download_url = next(u for u in asset_urls if ".msi" in u)
-                        case default:
-                            # platform not yet supported
-                            download_url = None
-                except StopIteration:
-                    # the iterator in the next()-statement was empty, so no updates available
-                    download_url = None
-            else:
-                # No new version available
-                download_url = None
-            return latest_version, download_url, release_info["html_url"]
-
     def report_issue(self) -> None:
         webbrowser.open("https://github.com/davidfokkema/tailor/issues")
 
@@ -1396,19 +1300,11 @@ class MainWindow(QtWidgets.QMainWindow):
 
 
 class Application(QtWidgets.QApplication):
-    def __init__(
-        self, project_path: str | None = None, update_check: bool = True
-    ) -> None:
+    def __init__(self, project_path: str | None = None) -> None:
         super().__init__()
 
         self.app = MainWindow(add_sheet=True)
         self.app.show()
-        # Preflight
-        if update_check:
-            # will check for updates
-            if self.app.check_for_updates(silent=True):
-                # user wants to install available updates, so quit
-                return
         if project_path and pathlib.Path(project_path).is_file():
             self.app.open_project_dialog(filename=project_path)
 
@@ -1422,15 +1318,12 @@ class Application(QtWidgets.QApplication):
 
 @click.command()
 @click.argument("project_path", required=False)
-@click.option(
-    "--update-check/--no-update-check", default=True, help="Check for new versions."
-)
-def main(project_path, update_check):
+def main(project_path):
     """Application for fitting non-linear models to experimental data.
 
     The path to a project file to open on launch can be supplied as an argument.
     """
-    qapp = Application(project_path, update_check)
+    qapp = Application(project_path)
     sys.exit(qapp.exec())
 
 

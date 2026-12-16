@@ -44,7 +44,6 @@ class TabControls(QtCore.QObject):
         self.project_menu = QtWidgets.QMenu(self.project_button)
         self.project_menu.aboutToShow.connect(self.populate_projects)
         self.project_button.setMenu(self.project_menu)
-        self.project_button.installEventFilter(self)
         self.project_button.setFixedHeight(button_height)
         box.setFixedHeight(DocumentTabBar.ROW_HEIGHT)
         for button in (self.new_project, self.project_button):
@@ -89,28 +88,69 @@ class TabControls(QtCore.QObject):
         corner.setFixedHeight(DocumentTabBar.ROW_HEIGHT)
         right.setContentsMargins(0, inset, 6, inset)
         right.setAlignment(QtCore.Qt.AlignVCenter)
+        right.setSpacing(5)
         self.counts.setFixedHeight(button_height)
         right.addWidget(self.counts)
         window_button = QtWidgets.QToolButton(corner)
         window_button.setIcon(action_icon("panels-top-left", owner))
-        window_button.setText("窗口模式")
+        window_button.setText("窗口")
         window_button.setIconSize(QtCore.QSize(DocumentTabBar.ICON_SIZE, DocumentTabBar.ICON_SIZE))
         window_button.setFixedHeight(button_height)
         window_button.setFont(owner.ui.tabWidget.tabBar().label_font(selected=True))
         window_button.setStyleSheet(
-            "QToolButton {padding:0 9px;border:1px solid #bfc9d6;border-radius:5px;background:transparent;} QToolButton:checked {background:#e5dcf7;border-color:#9466c7;color:#7045a1;}"
+            "QToolButton {padding:0 8px;border:1px solid #bfc9d6;border-radius:5px;background:transparent;} QToolButton:checked {background:#e5dcf7;border-color:#9466c7;color:#7045a1;}"
         )
         window_button.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         right.addWidget(window_button)
+
+        from tailor.settings_ai_icon import ai_icon
+        ai_button = QtWidgets.QToolButton(corner)
+        ai_button.setObjectName("aiModeToggleButton")
+        ai_button.setText("AI")
+        ai_button.setIconSize(QtCore.QSize(DocumentTabBar.ICON_SIZE, DocumentTabBar.ICON_SIZE))
+        ai_button.setFixedHeight(button_height)
+        ai_button.setFont(owner.ui.tabWidget.tabBar().label_font(selected=True))
+        ai_button.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+        right.addWidget(ai_button)
+        self.window_button = window_button
+        self.ai_button = ai_button
+
+        def _sync_corner_theme():
+            from shiboken6 import isValid
+            from tailor.appearance import manager as _mgr
+
+            if not isValid(ai_button) or not isValid(window_button):
+                return
+            is_dark = _mgr().dark()
+            border = "#4a5568" if is_dark else "#bfc9d6"
+            ai_bg, ai_bd, ai_fg = ("#122a43", "#59a5f1", "#70b4ff") if is_dark else ("#e4edf9", "#448ad5", "#246fc2")
+            win_bg, win_bd, win_fg = ("#261938", "#9466c7", "#c9a7f5") if is_dark else ("#e5dcf7", "#9466c7", "#7045a1")
+            ai_button.setIcon(ai_icon(ai_fg, "D"))
+            ai_button.setStyleSheet(
+                f"QToolButton {{padding:0 9px;border:1px solid {border};border-radius:5px;background:transparent;}} "
+                f"QToolButton:checked {{background:{ai_bg};border-color:{ai_bd};color:{ai_fg};}}"
+            )
+            window_button.setStyleSheet(
+                f"QToolButton {{padding:0 8px;border:1px solid {border};border-radius:5px;background:transparent;}} "
+                f"QToolButton:checked {{background:{win_bg};border-color:{win_bd};color:{win_fg};}}"
+            )
+
+        from tailor.appearance import manager as _app_mgr
+
+        _app_mgr().changed.connect(_sync_corner_theme)
+        owner.destroyed.connect(lambda *_: _app_mgr().changed.disconnect(_sync_corner_theme) if hasattr(_app_mgr(), "changed") else None)
+        _sync_corner_theme()
+
         owner.ui.tabWidget.setCornerWidget(corner, QtCore.Qt.TopRightCorner)
         from tailor.window_mode import WindowMode
+        from tailor.ai_mode import AiMode
 
         owner.window_mode = WindowMode(owner, window_button)
+        owner.ai_mode = AiMode(owner, ai_button)
         self.count_timer = QtCore.QTimer(self)
         self.count_timer.setInterval(500)
         self.count_timer.timeout.connect(self.refresh_counts)
         self.count_timer.start()
-        owner.ui.tabWidget.currentChanged.connect(self.refresh)
         self.refresh()
         from tailor.document_names import install
 
@@ -124,30 +164,11 @@ class TabControls(QtCore.QObject):
             for widget in [group,*group.findChildren(QtWidgets.QWidget)]:
                 if getattr(widget,'_curve_app_dark',None) is None:widget._curve_app_dark=dark
 
-    def eventFilter(self, watched, event):
-        if (
-            watched is self.project_button
-            and event.type() == QtCore.QEvent.Enter
-            and not self.project_menu.isVisible()
-        ):
-            QtCore.QTimer.singleShot(
-                170, self,
-                lambda: (
-                    self.project_menu.popup(
-                        self.project_button.mapToGlobal(
-                            QtCore.QPoint(0, self.project_button.height())
-                        )
-                    )
-                    if self.project_button.underMouse()
-                    and not self.project_menu.isVisible()
-                    else None
-                ),
-            )
-        return False
-
     def populate_projects(self):
         self.project_menu.clear()
         for window in self.owner.projects.windows:
+            if getattr(window, "_background_restore_active", False):
+                continue
             action = self.project_menu.addAction(
                 window.project_name + (" *" if window._is_dirty else "")
             )
@@ -175,14 +196,25 @@ class TabControls(QtCore.QObject):
     def refresh_project_name(self):
         for sheet in self.owner.get_data_sheets():
             sheet.name = self.owner.project_name
-        self.project_button.setText(
-            self.owner.project_name + (" *" if self.owner._is_dirty else "")
-        )
+        title = self.owner.project_name + (" *" if self.owner._is_dirty else "")
+        if self.project_button.text() != title:
+            self.project_button.setText(title)
 
     def sheet(self):
         tab = self.owner.ui.tabWidget.currentWidget()
-        tab = getattr(tab, "_active_document", tab)
-        return tab if isinstance(tab, DataSheet) else getattr(tab, "data_sheet", None)
+        tab = getattr(tab, "_active_document", None) or tab
+        if hasattr(tab, "result_kind"):
+            tab = tab.tabs.currentWidget()
+        if isinstance(tab, DataSheet):
+            return tab
+        sheet = getattr(tab, "data_sheet", None)
+        if sheet is not None:
+            return sheet
+        sources = getattr(getattr(tab, "model", None), "_plots", {})
+        if sources:
+            return next(iter(sources)).data_sheet
+        sheets = self.owner.get_data_sheets()
+        return sheets[0] if len(sheets) == 1 else None
 
     def annotation_history(self):
         # Every document edit, including annotations, uses the source sheet's
@@ -203,33 +235,46 @@ class TabControls(QtCore.QObject):
 
         sync(self.owner)
         tabs = self.owner.ui.tabWidget
+        bar = tabs.tabBar()
         for index in range(tabs.count()):
             tab = tabs.widget(index)
-            tabs.setTabIcon(index, QtGui.QIcon())
-            tabs.setTabText(index, tab.name)
-            tabs.setTabToolTip(index, tab.name)
+            if not tabs.tabIcon(index).isNull():
+                tabs.setTabIcon(index, QtGui.QIcon())
+            if tabs.tabText(index) != tab.name:
+                tabs.setTabText(index, tab.name)
+            if tabs.tabToolTip(index) != tab.name:
+                tabs.setTabToolTip(index, tab.name)
             if (
                 isinstance(tab, DataSheet) and getattr(tab, "_default_sheet", False)
             ) or hasattr(tab, "result_kind"):
-                bar = tabs.tabBar()
                 button = bar.tabButton(index, QtWidgets.QTabBar.RightSide)
                 if button is not None:
                     button.hide()
                     bar.setTabButton(index, QtWidgets.QTabBar.RightSide, None)
                     button.deleteLater()
-            tabs.tabBar().setTabData(
-                index,
-                "sheet"
-                if isinstance(tab, DataSheet)
-                else getattr(tab, "document_kind", "plot"),
-            )
+            kind = "sheet" if isinstance(tab, DataSheet) else getattr(tab, "document_kind", "plot")
+            if bar.tabData(index) != kind:
+                bar.setTabData(index, kind)
             if isinstance(tab, DataSheet) and id(tab) not in self.connected:
                 self.connected.add(id(tab))
-                tab.model.historyChanged.connect(self.refresh)
+                tab.model.historyChanged.connect(self.refresh_history)
                 key = id(tab)
                 tab.destroyed.connect(
                     lambda obj=None, key=key: self.connected.discard(key)
                 )
+        self.refresh_history()
+        self.refresh_project_name()
+        current = tabs.currentWidget()
+        rail = getattr(current, "quick_actions", None)
+        if rail is not None:
+            rail.sync()
+        self.refresh_counts()
+        self.owner.window_mode.changed()
+        if hasattr(self.owner, "ai_mode"):
+            self.owner.ai_mode.changed()
+        bar.update()
+
+    def refresh_history(self, *args):
         sheet = self.sheet()
         history = self.annotation_history()
         self.undo.setEnabled(
@@ -242,23 +287,17 @@ class TabControls(QtCore.QObject):
             if history is not None
             else sheet is not None and sheet.model.can_redo
         )
-        for action, label in ((self.undo, "撤销"), (self.redo, "重做")):
-            action.setToolTip(
-                label
-                + (
-                    "（当前图形标注）"
-                    if history is not None
-                    else "（当前工作表及其图形）"
-                )
-            )
-        self.refresh_project_name()
-        for index in range(tabs.count()):
-            rail = getattr(tabs.widget(index), "quick_actions", None)
-            if rail is not None:
-                rail.sync()
-        self.refresh_counts()
-        self.owner.window_mode.changed()
-        tabs.tabBar().update()
+        model = sheet.model if history is None and sheet is not None else None
+        for action, label, direction in ((self.undo, "撤销", -1), (self.redo, "重做", 1)):
+            label_scope = "当前图形标注" if history is not None else "当前工作表及其图形"
+            tip = f"{label}（{label_scope}）"
+            if model is not None:
+                index = model._cursor - 1 if direction == -1 else model._cursor
+                count = model._cursor if direction == -1 else len(model._history) - model._cursor
+                if count:
+                    tip = f"{label}「{model._history[index].label}」（{count} 步）"
+            if action.toolTip() != tip:
+                action.setToolTip(tip)
 
     def refresh_counts(self):
         tab = self.owner.ui.tabWidget.currentWidget()
@@ -288,7 +327,7 @@ class TabControls(QtCore.QObject):
         left=tabs.cornerWidget(QtCore.Qt.TopLeftCorner)
         right=tabs.cornerWidget(QtCore.Qt.TopRightCorner)
         needed=sum(bar.tabSizeHint(i).width() for i in range(bar.count()))
-        available=tabs.width()-(left.sizeHint().width() if left else 0)-100
+        available=tabs.width()-(left.sizeHint().width() if left else 0)-150
         visible=needed+self.counts.sizeHint().width()<available
         if self.counts.isVisible()!=visible:self.counts.setVisible(visible)
         if hasattr(bar,'refresh_arrows'):bar.refresh_arrows()

@@ -20,7 +20,8 @@ class Appearance(QtCore.QObject):
         self._show_timer = QtCore.QTimer(self)
         self._show_timer.setSingleShot(True)
         self._show_timer.timeout.connect(self.flush_shown_widgets)
-        app.installEventFilter(self)
+        from tailor.application_events import install
+        install(self, (QtCore.QEvent.Polish, QtCore.QEvent.Show))
         self._applied_app = None
         self._applied_workspace = None
         self.system_dark = app.styleHints().colorScheme() == QtCore.Qt.ColorScheme.Dark
@@ -111,10 +112,11 @@ class Appearance(QtCore.QObject):
                 QtWidgets.QWidget.style(widget).polish(widget)
                 QtWidgets.QWidget.update(widget)
 
-    def eventFilter(self, document, event):
-        if not valid_event(event, 'Appearance'):
-            return True
-        kind=event.type()
+    def eventFilter(self, document, event, kind=None):
+        if kind is None:
+            if not valid_event(event, 'Appearance'):
+                return True
+            kind = event.type()
         if kind==QtCore.QEvent.Polish and isinstance(document,QtWidgets.QWidget):
             # Hidden pages can already have cached stylesheet brushes before
             # their first Show. Remember that theme instead of treating them
@@ -205,7 +207,7 @@ class Appearance(QtCore.QObject):
             self.changed.emit()
 
     def apply_document(self, doc, force=False):
-        if getattr(doc, "_graph_disposed", False):
+        if not shiboken6.isValid(doc) or getattr(doc, "_graph_disposed", False):
             return
         dark = self.dark(True)
         if not force and getattr(doc, "_workspace_dark", None) == dark:

@@ -43,7 +43,13 @@ DETAILS={
 }
 
 
-def install(c):
+def install(c, *, deferred=False):
+    steps = _install_steps(c)
+    if deferred:return steps
+    for _ in steps:pass
+
+
+def _install_steps(c):
     c.live_timer=QtCore.QTimer(c);c.live_timer.setSingleShot(True);c.live_timer.setInterval(220)
     c.live_timer.timeout.connect(lambda:live(c))
     c._live_pending=False;c._workflow_loading=False
@@ -74,6 +80,7 @@ def install(c):
     c.spectrum=pg.PlotWidget();c.spectrum.setMinimumHeight(180);c.spectrum.setMaximumHeight(290)
     c.spectrum.setLabel('bottom','频率');c.spectrum.setLabel('left','幅度 / 功率谱密度')
     c.preview_card.layout().addWidget(c.spectrum);c.spectrum.hide()
+    yield
     # Reference column/value are two explicit, cancellable and exclusive rows.
     opts=c.options['基础数学']
     from PySide6 import QtGui
@@ -88,28 +95,49 @@ def install(c):
         button.setFixedWidth(48)
     reference_row=c.rows[('基础数学','reference')]
     reference_row.layout().addWidget(c.clear_reference)
-    fields=reference_row.parentWidget().layout()
+    def containing_layout(layout, widget):
+        if layout.indexOf(widget)>=0:return layout
+        for i in range(layout.count()):
+            nested=layout.itemAt(i).layout()
+            if nested:
+                found=containing_layout(nested,widget)
+                if found is not None:return found
+        return None
+    fields=containing_layout(reference_row.parentWidget().layout(),reference_row)
+    c.reference_fields=fields
     value_row=row('参考值',opts['reference_value'],c.clear_reference_value)
-    fields.insertWidget(fields.indexOf(reference_row)+1,value_row)
+    fields.insertWidget(fields.indexOf(reference_row),value_row)
     c.rows[('基础数学','reference_value')]=value_row
     def ref_column(*args,opts=opts):
         selected=opts['reference'].currentData() is not None
         if selected:
             with QtCore.QSignalBlocker(opts['reference_value']):opts['reference_value'].clear()
         c.beta_column.setChecked(selected);c.beta_value.setChecked(False)
+        opts['reference_value'].setEnabled(not selected)
+        opts['reference'].setEnabled(True)
         schedule(c)
     def ref_value(*args,opts=opts):
         active=bool(opts['reference_value'].text().strip())
         if active:
             with QtCore.QSignalBlocker(opts['reference']):opts['reference'].setCurrentIndex(0)
         c.beta_column.setChecked(False);c.beta_value.setChecked(active)
+        opts['reference'].setEnabled(not active)
+        opts['reference_value'].setEnabled(True)
         schedule(c)
     opts['reference'].currentIndexChanged.connect(ref_column)
     opts['reference_value'].textChanged.connect(ref_value)
+    def sync_reference(opts=opts):
+        selected=opts['reference'].currentData() is not None
+        active=bool(opts['reference_value'].text().strip())
+        opts['reference_value'].setEnabled(not selected)
+        opts['reference'].setEnabled(not active)
+    c.sync_reference_inputs=sync_reference
     c.clear_reference.clicked.connect(lambda checked=False,opts=opts:opts['reference'].setCurrentIndex(0))
     c.clear_reference_value.clicked.connect(opts['reference_value'].clear)
-    opts['reference_value'].setToolTip('β为手动输入的常数；输入后取消参考列，选择参考列后清空本值。')
+    opts['reference_value'].setToolTip('输入常数后锁定参考列；选择参考列后锁定常数。点击对应“取消”或清空即可解锁。')
     opts['align'].setToolTip('X相同直接逐点运算；不同X需主动选择线性插值，不自动外推。参考值不需要对齐。')
+    sync_reference()
+    yield
     # Region endpoints and baseline are actual numeric algorithm inputs.
     opts=c.options['交互区域分析']
     opts['region_low']=number(-1e12,1e12,0,6);opts['region_high']=number(-1e12,1e12,1,6)
@@ -127,6 +155,7 @@ def install(c):
     record=next(r for r in c.sections if r[1].property('sectionTitle')=='重复测量')
     line=row('最少次数',opts['minimum_count']);record[3].layout().addWidget(line)
     c.rows[('重复测量','minimum_count')]=line
+    yield
     for title,options in c.options.items():
         for value in options.values():
             widgets=value.values() if isinstance(value,dict) else [value]
@@ -138,7 +167,9 @@ def install(c):
     for button in c.options['描述统计']['statistics'].values():button.toggled.connect(lambda *args:refresh(c))
     c.operationFinished.connect(lambda outcome:finish_result(c,outcome))
     from tailor.fold_panel import compact
-    for record in c.sections:compact(record[3])
+    for record in c.sections:
+        compact(record[3])
+        yield
     refresh(c)
     from tailor.parameter_domains import install_column_domains
     c.parameter_domains=install_column_domains(c)
@@ -148,6 +179,7 @@ def install(c):
 
 def refresh(c):
     if not hasattr(c,'draw_result'):return
+    if hasattr(c,'sync_reference_inputs'):c.sync_reference_inputs()
     if c.category in c.methods:
         content=next(r[3] for r in c.sections if r[1].property('sectionTitle')==c.category)
         if c.execution.parentWidget() is not content:

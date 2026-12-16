@@ -51,23 +51,41 @@ class ElementButtons(QtWidgets.QFrame):
     def command(self, name):
         from tailor import element_actions
         doc, chosen = self.command_target()
-        if self.scope=='legend' and element_actions.target(doc) is None:
-            doc.legend_controls.choose_target()
+        if chosen is None:
+            if self.scope is None and name == 'hide':
+                doc.main_window.statusBar().showMessage('请先选择要隐藏的元素。', 3000)
+            return
         getattr(element_actions, name)(doc, chosen=chosen)
         self.sync()
 
     def command_target(self):
         from tailor.element_actions import target
+        if self.scope == "fit":
+            choice = getattr(self.doc, "fit_result_choice", None)
+            entry = choice.currentData() if choice is not None else None
+            return (entry[0], ("fit", entry[1])) if entry else (self.doc, None)
         doc = self.action_document()
+        if self.scope == 'processing':
+            panel = doc.__dict__.get('processing_controls', doc.__dict__.get('_processing_controls'))
+            result = getattr(panel, 'selected_result', None)
+            return doc, ('processing-result', result) if result is not None else None
+        if self.scope == 'legend':
+            legend = getattr(doc, 'legend_controls', None)
+            key = legend.target.currentData() if legend is not None and legend.target.count() > 1 else None
+            if key == '__all__':
+                return doc, ('legend', None)
+            return doc, ('legend-row', key) if key is not None else None
+        if self.scope == 'annotations':
+            annotations = getattr(doc, 'annotations', None)
+            record = annotations.current() if annotations is not None else None
+            return doc, ('annotation', record['id']) if record and record['visible'] else None
+        if self.scope == 'insets':
+            collection = getattr(getattr(doc, 'extras', None), 'collection', None)
+            inset = collection.current() if collection is not None else None
+            return doc, ('inset', collection.selected) if inset and inset.cfg['inset']['enabled'] else None
         chosen = target(doc)
-        # The legend group has always acted on its displayed object when no
-        # scene element is selected. Use that same fallback for hints/commands.
-        if chosen is None and self.scope == "legend":
-            key = doc.legend_controls.target.currentData()
-            if key == "__all__":
-                chosen = ("legend", None)
-            elif key is not None:
-                chosen = ("legend-row", key)
+        if chosen and self.scope == "columns":
+            chosen = ("columns", None)
         return doc, chosen
 
     def refresh_action_hints(self):
@@ -87,9 +105,14 @@ class ElementButtons(QtWidgets.QFrame):
         return super().eventFilter(watched, event)
 
     def action_document(self):
-        host=getattr(self.doc,'_fit_host',None) if self.scope=='fit' else None
-        if getattr(self.doc,'_visible_graph_document',None) is self.doc:host=None
-        return host if host is not None and not getattr(host,'_graph_disposed',False) else self.doc
+        if self.scope == "fit":
+            from tailor.fit_workflow import fit_context
+
+            return fit_context(self.doc)
+        if self.scope is None:
+            from tailor.element_actions import action_document
+            return action_document(self.doc)
+        return self.doc
 
     def add(self):
         if self.add_callback:
@@ -110,23 +133,28 @@ class ElementButtons(QtWidgets.QFrame):
             self.add_curves()
 
     def add_curves(self):
+        menu = QtWidgets.QMenu(self)
+        self.fill_curve_menu(menu)
+        self.popup(menu)
+
+    def fill_curve_menu(self, menu):
         from tailor.document_names import sources
         from tailor.column_titles import display
         from tailor.curve_documents import add_column
-        source = sources(self.doc)
-        if not source:
-            return
-        sheet = source[0].data_sheet
-        deleted = self.doc.presentation.extra_settings.get("deleted_curves", [])
-        used = {p.model.y_col for p in source if p.id not in deleted}
-        menu = QtWidgets.QMenu(self)
-        for key in __import__("tailor.choice_catalog",fromlist=["visible_columns"]).visible_columns(sheet.model):
-            if key not in used and key != source[0].model.x_col:
-                menu.addAction(display(sheet.model, key),
-                    lambda checked=False, k=key: add_column(self.doc, sheet, k))
+        from tailor.choice_catalog import visible_columns
+
+        doc = self.action_document()
+        source = sources(doc)
+        if source:
+            sheet = source[0].data_sheet
+            deleted = doc.presentation.extra_settings.get("deleted_curves", [])
+            used = {p.model.y_col for p in source if p.id not in deleted}
+            for key in visible_columns(sheet.model):
+                if key not in used and key != source[0].model.x_col:
+                    menu.addAction(display(sheet.model, key),
+                        lambda checked=False, k=key: add_column(doc, sheet, k))
         if not menu.actions():
             menu.addAction("没有未绘制的数据列").setEnabled(False)
-        self.popup(menu)
 
     def popup(self, menu):
         self._popup = menu
@@ -150,11 +178,7 @@ class ElementButtons(QtWidgets.QFrame):
         self.popup(menu)
 
     def sync(self):
-        from tailor.element_actions import target
-        selected = target(self.action_document()) is not None
-        if self.scope=='legend':
-            legend=getattr(self.doc,'legend_controls',None)
-            selected = selected or bool(legend and legend.target.count()>1)
+        selected = self.command_target()[1] is not None
         self.buttons['delete'].setEnabled(selected)
         self.buttons['hide'].setEnabled(selected or self.vertical)
         if self.scope=='processing' and not hasattr(self.doc,'presentation'):

@@ -32,9 +32,18 @@ class ResultPage(QtWidgets.QWidget):
         self.info_button = QtWidgets.QPushButton('添加当前信息到图')
         self.info_button.clicked.connect(self.add_information)
         self.info_menu = QtWidgets.QMenu(self.info_button)
-        buttons = QtWidgets.QHBoxLayout()
+        self.result_tools = []
+        controls = getattr(owner, "tab_controls", None)
+        if controls is not None:
+            for action in (controls.undo, controls.redo):
+                button = QtWidgets.QToolButton(self)
+                button.setDefaultAction(action)
+                button.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly)
+                button.setFixedSize(30, 30)
+                self.result_tools.append(button)
+            self.tabs.currentChanged.connect(controls.refresh)
         self.language_label = QtWidgets.QLabel('信息语言')
-        buttons.addWidget(self.language_label)
+        self.result_tools.append(self.language_label)
         self.language_buttons = {}
         language_group = QtWidgets.QButtonGroup(self)
         language_group.setExclusive(True)
@@ -46,12 +55,10 @@ class ResultPage(QtWidgets.QWidget):
             language_group.addButton(button)
             button.clicked.connect(lambda checked=False, code=code: self.set_language(code))
             self.language_buttons[code] = button
-            buttons.addWidget(button)
-        buttons.addStretch()
-        buttons.addWidget(self.info_button); buttons.addWidget(self.delete_button)
+            self.result_tools.append(button)
+        self.result_tools.extend((self.info_button, self.delete_button))
         for button in (self.info_button,self.delete_button):
             button.setFixedHeight(30)
-        root.addLayout(buttons)
         self.tabs.currentChanged.connect(self.sync)
 
     def set_language(self, language, record_history=True):
@@ -81,6 +88,14 @@ class ResultPage(QtWidgets.QWidget):
                 sheets[0].model._record(Edit('结果信息语言', lambda: apply(before), lambda: apply(language), 1024))
 
     def sync(self,*args):
+        current = self.tabs.currentWidget()
+        for control in self.result_tools:
+            if current is None:
+                control.setParent(self)
+                control.hide()
+            elif control.parentWidget() is not current:
+                current.result_actions.addWidget(control)
+                control.show()
         self.tabs.tabBar().setVisible(self.tabs.count() > 1)
         self.delete_button.setEnabled(self.tabs.count() > 0)
         self.update_information_button()
@@ -142,7 +157,9 @@ class ResultPage(QtWidgets.QWidget):
         index = self.tabs.indexOf(widget)
         if index >= 0:
             self.tabs.removeTab(index)
+            widget._graph_disposed = True
             if hasattr(getattr(widget, "ui", None), "plot_widget"):
+                widget._graph_disposed = True
                 widget.ui.plot_widget.close()
             widget.deleteLater()
         self.sync()
@@ -161,7 +178,9 @@ class ResultPage(QtWidgets.QWidget):
     def dispose(self):
         for index in range(self.tabs.count()):
             child = self.tabs.widget(index)
+            child._graph_disposed = True
             if hasattr(getattr(child, "ui", None), "plot_widget"):
+                child._graph_disposed = True
                 child.ui.plot_widget.close()
 
 
@@ -255,34 +274,67 @@ def delete_fit(tab, delete_data=None):
     from tailor.spreadsheet_model import Edit
 
     plot, record = tab.plot, tab.record
-    initial_history = list(plot.data_sheet.model._history[:plot.data_sheet.model._cursor])
     owner, sheet = plot.main_window, plot.data_sheet.model
+    initial_history = list(sheet._history[:sheet._cursor])
+    result_id = record["id"]
+    index = next((i for i, item in enumerate(plot.fit_records)
+                  if item["id"] == result_id), None)
+    if index is None:
+        return False
+    record = copy.deepcopy(plot.fit_records[index])
+    extra = len(json.dumps(record).encode()) + 4096
     columns = set(record_columns(record))
     deps = dependencies(
         owner, {(plot.data_sheet.id, key) for key in columns}, skip_fit=(plot, record["id"])
     )
     from tailor.element_actions import delete_data_choice
-    delete_data = delete_data_choice(owner, deps, delete_data)
+    delete_data = delete_data_choice(owner, deps, delete_data) if deps or delete_data is not None else True
     if delete_data is None:
         return False
-    before = copy.deepcopy(plot.fit_records)
     prior_active = plot.active_fit_id
-    after = [r for r in before if r["id"] != record["id"]]
+    remaining = [r["id"] for r in plot.fit_records if r["id"] != result_id]
+    next_active = prior_active if prior_active in remaining else (
+        remaining[-1] if remaining else None
+    )
+    notebook = page(owner, "fit", False)
+    result_tab = next((child for child in fit_tabs(owner)
+                       if child.plot is plot and child.id == result_id), None)
+    tab_index = notebook.tabs.indexOf(result_tab) if result_tab is not None else None
+    info_choices = dict(result_tab.information.choices) if result_tab is not None else {}
     labels = list(sheet.columnLabels())
     edit = None
-    tags = {f"fit:{record['id']}"} | {
-        f"fit:{record['id']}:component:{c['index']}" for c in record.get('components', [])}
-    owned = {k for k in columns if k in labels and sheet._metadata.get(k, {}).get('source') in tags}
+    input_columns = set(record.get("settings", {}).get("columns", ()))
+    owned = columns.intersection(labels) - input_columns
     if owned and delete_data:
         from tailor.element_actions import remove_column_graphs
         remove_column_graphs(owner, plot.data_sheet, owned)
         labels = list(sheet.columnLabels())
-        if not sheet.remove_spans([(labels.index(k), 1) for k in owned], columns=True):
+        if not sheet.remove_spans(
+            [(labels.index(k), 1) for k in owned], columns=True, history_overhead=extra,
+            result_edit=True,
+        ):
+            from tailor.element_actions import rollback
+            rollback(sheet, initial_history)
             return False
         edit = sheet._history[sheet._cursor - 1]
 
-    def restore(records, active):
-        plot.fit_records = copy.deepcopy(records)
+    def restore(deleted, active):
+        if deleted:
+            plot.fit_records[:] = [item for item in plot.fit_records if item["id"] != result_id]
+            for child in fit_tabs(owner):
+                if child.plot is plot and child.id == result_id:
+                    remove_fit_tab(owner, child)
+                    break
+        else:
+            item = copy.deepcopy(record)
+            plot.fit_records.insert(index, item)
+            if tab_index is not None:
+                show_result(plot, item, focus=False)
+                result = page(owner, "fit")
+                child = result.tabs.widget(result.tabs.count() - 1)
+                child.information.choices = info_choices.copy()
+                child.information.set_rows(child.information.rows)
+                result.tabs.tabBar().moveTab(result.tabs.indexOf(child), tab_index)
         plot.active_fit_id = active
         current = next((r for r in plot.fit_records if r["id"] == active), None)
         plot.model.best_fit = (
@@ -290,33 +342,22 @@ def delete_fit(tab, delete_data=None):
             if current and not current.get("stale")
             else None
         )
-        for child in list(fit_tabs(owner)):
-            if child.plot is plot:
-                remove_fit_tab(owner, child)
-        for r in plot.fit_records:
-            show_result(plot, r, focus=False)
         plot.plot_best_fit()
         plot.refresh_legend()
         owner.mark_project_dirty()
 
-    next_active = (
-        prior_active
-        if any(r["id"] == prior_active for r in after)
-        else (after[-1]["id"] if after else None)
-    )
-
-    def replay(records, active, forward):
+    def replay(forward, active):
         if edit and (edit.forward() if forward else edit.backward()) is False:
             return False
-        restore(records, active)
+        restore(forward, active)
         return True
 
-    restore(after, next_active)
+    restore(True, next_active)
     history = Edit(
         "删除拟合结果",
-        lambda: replay(before, prior_active, False),
-        lambda: replay(after, next_active, True),
-        (edit.size if edit else 0) + len(json.dumps(before).encode()) + 4096,
+        lambda: replay(False, prior_active),
+        lambda: replay(True, next_active),
+        edit.size if edit else extra,
     )
     if edit:
         sheet._history[sheet._cursor - 1] = history
@@ -336,19 +377,28 @@ class ProcessingRecord(QtWidgets.QWidget):
         self.record_id = record["recipe"]["id"]
         self.name = record["recipe"]["title"]
         layout = QtWidgets.QVBoxLayout(self)
+        from tailor.choice_buttons import FlowLayout
+
+        self.result_actions = FlowLayout()
+        layout.addLayout(self.result_actions)
         self.details = QtWidgets.QLabel()
         self.details.setWordWrap(True)
         self.details.setTextFormat(QtCore.Qt.PlainText)
         self.details.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.details.setParent(self); self.details.hide()
-        from tailor.result_information import ResultInformation, result_plot
+        from tailor.result_information import ResultInformation, arrange_result_columns, result_plot
         from tailor.fold_panel import FoldPanel
         self.panel=FoldPanel(self)
         layout.addWidget(self.panel)
         self.information=ResultInformation('处理结果',self)
+        self.information.groups = (
+            ("处理设置", "Processing settings", {"context:参数", "context:处理范围"}.__contains__),
+            ("数据计数", "Data counts", lambda key: key.startswith("counts:")),
+        )
+        self.information.open_groups.update(range(len(self.information.groups)))
         from tailor.result_information import processing_rows
         self.information.provider=lambda language: processing_rows(self,language)
-        self.panel.add_section('结果信息',self.information,True)
+        information_section = self.panel.add_section('结果信息', self.information)
         self.outputs = QtWidgets.QTableWidget(0, 5)
         self.outputs.setHorizontalHeaderLabels(
             ["工作表", "结果列", "结果名称（可编辑）", "处理类型", "有效 / 缺失 / 排除"]
@@ -359,13 +409,14 @@ class ProcessingRecord(QtWidgets.QWidget):
         self.outputs.horizontalHeader().setStretchLastSection(True)
         self.outputs.itemChanged.connect(self.rename)
         self.outputs.cellDoubleClicked.connect(self.locate)
-        self.panel.add_section('结果列',self.outputs,True)
+        output_section = self.panel.add_section('结果列', self.outputs)
         self.spectrum=result_plot()
         self.spectrum.setMinimumHeight(220)
         self.spectrum.setLabel('bottom','频率')
         self.spectrum.hide()
-        self.spectrum_section=self.panel.add_section('结果图',self.spectrum,True)
-        row = QtWidgets.QHBoxLayout()
+        self.spectrum_section = self.panel.add_section('结果图', self.spectrum)
+        arrange_result_columns(self.panel, self.information, information_section,
+                               output_section, self.spectrum_section)
         self.action_buttons = {}
         for title, callback in (
             ("定位结果列", self.locate),
@@ -373,10 +424,10 @@ class ProcessingRecord(QtWidgets.QWidget):
             ("另存为新结果", lambda: self.rerun(True)),
         ):
             b = QtWidgets.QPushButton(title)
+            b.setFixedHeight(30)
             b.clicked.connect(callback)
             self.action_buttons[title] = b
-            row.addWidget(b)
-        layout.addLayout(row)
+            self.result_actions.addWidget(b)
         self.update_record(record)
 
     def update_record(self, record):
@@ -389,7 +440,6 @@ class ProcessingRecord(QtWidgets.QWidget):
         if hasattr(self,'spectrum'):
             self.spectrum.clear()
             fft=recipe.get('method','').startswith('fft_')
-            self.spectrum.setVisible(fft)
             self.spectrum_section.setVisible(fft)
             if fft:
                 from tailor.column_titles import remark
@@ -526,6 +576,8 @@ class ProcessingRecord(QtWidgets.QWidget):
                     if col != 2:
                         item.setFlags(item.flags() & ~QtCore.Qt.ItemIsEditable)
                     self.outputs.setItem(row, col, item)
+        height = self.outputs.horizontalHeader().height() + self.outputs.verticalHeader().length()
+        self.outputs.setFixedHeight(min(400, height + 2 * self.outputs.frameWidth()))
         self.set_language(self.information.language)
 
     def set_language(self, language):
@@ -575,6 +627,8 @@ def refresh_processing(owner):
     items = {r["recipe"]["id"]: r for r in records(owner)}
     from tailor.processing_workflow import refresh_results
     for doc in [owner.ui.tabWidget.widget(i) for i in range(owner.ui.tabWidget.count())]:
+        if "processing_controls" in getattr(doc, "_table_panel_placeholders", {}):
+            continue
         control=getattr(doc,'processing_controls',None)
         if control is not None:refresh_results(control)
     notebook = page(owner, "processing", bool(items))
@@ -614,11 +668,12 @@ def delete_processing(tab):
                 for key in keys:
                     sheet.model._metadata[key]["source"] = ""
 
-            sheet.model._structural("删除处理记录（保留引用数据）", detach)
+            sheet.model._structural("删除处理记录（保留引用数据）", detach,
+                                    changed_columns=(), result_edit=True)
         else:
             labels = list(sheet.model.columnLabels())
             if not sheet.model.remove_spans(
-                [(labels.index(k), 1) for k in keys], columns=True
+                [(labels.index(k), 1) for k in keys], columns=True, result_edit=True
             ):
                 return False
     refresh_processing(owner)

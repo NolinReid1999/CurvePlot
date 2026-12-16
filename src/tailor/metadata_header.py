@@ -17,6 +17,10 @@ class MetadataHeader(FastHeader):
     def __init__(self, sheet):
         super().__init__(QtCore.Qt.Horizontal, sheet.ui.data_view)
         self.sheet = sheet
+        self._drag_scroll = QtCore.QTimer(self)
+        self._drag_scroll.setInterval(70)
+        self._drag_scroll.timeout.connect(self.scroll_drag_selection)
+        self._drag_point = QtCore.QPoint()
         self.editors = {}
         self._visible_editor_keys = set()
         self._sync_timer = QtCore.QTimer(self)
@@ -116,6 +120,7 @@ class MetadataHeader(FastHeader):
                 view = self.sheet.ui.data_view
                 model, selection = view.model(), view.selectionModel()
                 if model.rowCount():
+                    self.sheet.set_header_selection("column")
                     first = column
                     if mods & QtCore.Qt.ShiftModifier:
                         first = getattr(self, "_column_anchor", column)
@@ -135,6 +140,7 @@ class MetadataHeader(FastHeader):
                         model.index(0, column), QtCore.QItemSelectionModel.NoUpdate
                     )
                     self._drag_anchor = first
+                    self._drag_column = column
                     self._drag_initial = QtCore.QItemSelection(selection.selection()) if mods & (QtCore.Qt.ControlModifier | QtCore.Qt.MetaModifier) else QtCore.QItemSelection()
                     self.viewport().update()
                     event.accept()
@@ -144,22 +150,38 @@ class MetadataHeader(FastHeader):
     def mouseMoveEvent(self, event):
         anchor = getattr(self, '_drag_anchor', None)
         if anchor is not None and event.buttons() & QtCore.Qt.LeftButton:
-            point = event.position().toPoint()
-            column = self.logicalIndexAt(point)
-            if column >= 0:
-                model = self.sheet.ui.data_view.model()
-                block = QtCore.QItemSelection(self._drag_initial)
-                block.select(model.index(0, min(anchor, column)),
-                             model.index(model.rowCount()-1, max(anchor, column)))
-                self.selectionModel().select(block, QtCore.QItemSelectionModel.ClearAndSelect)
-                self.viewport().update()
+            self._drag_point = event.position().toPoint()
+            width=self.viewport().width()
+            column=self.logicalIndexAt(max(0,min(width-1,self._drag_point.x())))
+            self.select_drag_column(column)
+            edge=self._drag_point.x()<16 or self._drag_point.x()>=width-16
+            if edge and not self._drag_scroll.isActive():self._drag_scroll.start()
+            elif not edge:self._drag_scroll.stop()
             event.accept()
             return
         super().mouseMoveEvent(event)
 
+    def scroll_drag_selection(self):
+        if getattr(self,'_drag_anchor',None) is None:self._drag_scroll.stop();return
+        direction=-1 if self._drag_point.x()<16 else 1
+        column=self.sheet.ui.data_view.adjacent_column(self._drag_column,direction)
+        if column<0:self._drag_scroll.stop();return
+        self.select_drag_column(column)
+
+    def select_drag_column(self,column):
+        if column<0 or column==self._drag_column:return
+        anchor=self._drag_anchor;self._drag_column=column
+        view=self.sheet.ui.data_view;model=view.model()
+        block=QtCore.QItemSelection(self._drag_initial)
+        block.select(model.index(0,min(anchor,column)),model.index(model.rowCount()-1,max(anchor,column)))
+        self.selectionModel().select(block,QtCore.QItemSelectionModel.ClearAndSelect)
+        view.reveal_column(column,direction=-1 if column<anchor else 1)
+        self.viewport().update()
+
     def mouseReleaseEvent(self, event):
         if event.button() == QtCore.Qt.LeftButton and getattr(self, '_drag_anchor', None) is not None:
             self._drag_anchor = None
+            self._drag_scroll.stop()
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -179,6 +201,40 @@ class MetadataHeader(FastHeader):
     def queue_sync(self, *args):
         if not self._sync_timer.isActive():
             self._sync_timer.start()
+
+    def eventFilter(self, editor, event):
+        key = editor.property("worksheetColumnName") if isinstance(editor, QtWidgets.QLineEdit) else None
+        if key is not None:
+            kind = event.type()
+            if kind == QtCore.QEvent.KeyPress:
+                editor.setProperty("columnNameShift", event.key() == QtCore.Qt.Key_Shift
+                                   and not event.isAutoRepeat()
+                                   and not event.modifiers() & ~QtCore.Qt.ShiftModifier)
+            elif kind in (QtCore.QEvent.FocusOut, QtCore.QEvent.MouseButtonPress):
+                editor.setProperty("columnNameShift", False)
+            elif (kind == QtCore.QEvent.KeyRelease and event.key() == QtCore.Qt.Key_Shift
+                  and not event.isAutoRepeat() and editor.property("columnNameShift")):
+                editor.setProperty("columnNameShift", False)
+                self.focus_next_name(key)
+                return True
+        return super().eventFilter(editor, event)
+
+    def focus_next_name(self, key):
+        labels = list(self.sheet.model.columnLabels())
+        if key not in labels:
+            return
+        view = self.sheet.ui.data_view
+        column = view.adjacent_column(labels.index(key), 1)
+        if column < 0:
+            return
+        next_key = labels[column]
+        self.commit(key, "name")
+        view.reveal_column(column, peek=0)
+        self.sync()
+        editors = self.editors.get(next_key)
+        if editors is not None:
+            editors[1].setFocus(QtCore.Qt.TabFocusReason)
+            editors[1].selectAll()
 
     def sync(self, *args):
         model = self.sheet.model
@@ -213,6 +269,8 @@ class MetadataHeader(FastHeader):
                 name.setAttribute(QtCore.Qt.WA_MacShowFocusRect, False)
                 role.setToolTip("列角色（元数据，不计入数据行）")
                 name.setToolTip("名称（列名称，不计入数据行）")
+                name.setProperty("worksheetColumnName", key)
+                name.installEventFilter(self)
                 role.activated.connect(lambda index, key=key: self.commit(key, "role"))
                 name.editingFinished.connect(lambda key=key: self.commit(key, "name"))
                 self.editors[key] = (role, name)

@@ -6,7 +6,13 @@ from tailor.choice_buttons import ChipList, ChoiceButtons
 from tailor.graph_controls import row
 
 
-def install(control):
+def install(control, *, deferred=False):
+    steps = _install_steps(control)
+    if deferred:return steps
+    for _ in steps:pass
+
+
+def _install_steps(control):
     c = control
     c._layout_sync = False
     c._layout_before = None
@@ -47,6 +53,7 @@ def install(control):
     c.fixed_header=c.pin_header(type_row,object_row,c.draw)
     c.draw.show()
     c.exit_button.hide()
+    yield
     card = next(
         r[3].layout() for r in c.sections if r[1].property("sectionTitle") == "子图布局"
     )
@@ -86,6 +93,7 @@ def install(control):
     for axis in c.layout_axes:
         card.addWidget(axis)
         axis.setEnabled(False)
+    yield
     # Reuse the global shared-slider model, retaining all existing source
     # controls/signals as the sole numeric state.
     from tailor.compact_controls import MultiParameter
@@ -94,9 +102,13 @@ def install(control):
         empty(target)
         for widget in widgets:target.addWidget(widget);widget.show()
     c.panel_parameters=MultiParameter([c.rows,c.columns],['行数','列数'],['行','列'])
+    yield
     c.view_parameters=MultiParameter([c.azimuth,c.elevation],['方位角','仰角'],['°','°'])
+    yield
     c.density_parameters=MultiParameter([c.levels,c.display_limit],['色阶','点数'],['级','点'])
+    yield
     c.bar_parameters=MultiParameter([c.width,c.bar_gap,c.baseline],['柱宽','柱距','基线'],['','',''])
+    yield
     for field in (c.rows,c.columns,c.levels,c.display_limit):field.setSingleStep(1)
     replace_parameters('组图设置',([c.panel_parameters] if c.plot is not None else [])+[row(c.share_x,c.share_y),row(c.unified,c.numbering)])
     replace_parameters('三维图设置',[row('绘制方式',c.three_mode),
@@ -107,13 +119,18 @@ def install(control):
     c.fixed_header.layout().setContentsMargins(20,4,18,4)
     from tailor.bar_controls import BarControls
     c.bar_setup = BarControls(c)
+    yield
     from tailor.panel_controls import PanelControls
     c.panel_setup = PanelControls(c)
     c.panel_setup.sync_draft()
+    yield
     from tailor.three_controls import ThreeControls
     c.three_setup = ThreeControls(c)
+    yield
     c.choose()
-    for record in c.sections:compact(record[3])
+    for record in c.sections:
+        compact(record[3])
+        yield
 
     compact(card.parentWidget())
     from tailor.appearance import manager

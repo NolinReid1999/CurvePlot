@@ -1,5 +1,6 @@
 import copy
 import gzip
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -9,13 +10,11 @@ from typing import TYPE_CHECKING
 
 from PySide6 import QtCore, QtWidgets
 import pandas as pd
-from packaging.version import Version
 
 from tailor import plot_model
 from tailor.curve_style import CurveStyle
 from tailor.data_sheet import DataSheet
 from tailor.fit_results import FitResultTab, StoredFit, refresh_records
-from tailor.legacy_project_files import load_legacy_project
 from tailor.multiplot_tab import MultiPlotTab
 from tailor.plot_tab import DRAW_CURVE_OPTIONS, PlotTab
 from tailor.project_models import (
@@ -25,6 +24,7 @@ from tailor.project_models import (
     Plot,
     Project,
     Sheet,
+    decode_project,
 )
 
 if TYPE_CHECKING:
@@ -54,9 +54,34 @@ def save_project_to_path(project: "MainWindow", path: Path) -> None:
             os.unlink(temporary)
 
 
-def load_project_from_path(project: "MainWindow", path: Path) -> None:
-    with gzip.open(path, mode="rt", encoding="utf-8") as f:
-        load_project_from_json(project, f.read())
+def load_project_from_path(project: "MainWindow", path: Path, *, fingerprint=False):
+    if not fingerprint:
+        with gzip.open(path, mode="rt", encoding="utf-8") as f:
+            load_project_from_json(project, f.read())
+        return None
+    model, baseline = read_project_model(path)
+    load_project_from_model(project, model)
+    return baseline
+
+
+def read_project_model(path):
+    from tailor.ai.project_session import identity
+
+    path = Path(path).resolve()
+    expected = identity(path)
+    checksum = hashlib.sha256()
+    with path.open("rb") as stream:
+        class HashingReader:
+            def read(self, size=-1):
+                data = stream.read(size)
+                checksum.update(data)
+                return data
+
+        with gzip.GzipFile(fileobj=HashingReader(), mode="rb") as archive:
+            source = archive.read().decode("utf-8")
+    if identity(path) != expected:
+        raise OSError("工程在读取期间被其他操作修改。")
+    return decode_project(source), (path, expected, checksum.hexdigest())
 
 
 def save_project_to_json(project: "MainWindow") -> str:
@@ -65,21 +90,7 @@ def save_project_to_json(project: "MainWindow") -> str:
 
 
 def load_project_from_json(project: "MainWindow", jsondata: str) -> None:
-    jsondict = json.loads(jsondata)
-    from tailor.single_sheet import migrate_project
-
-    jsondict = migrate_project(jsondict)
-    if jsondict.get("schema_version", 1) not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
-        raise ValueError("Unsupported CurvePlot project schema version")
-    if jsondict["application"] != "tailor":
-        raise ValueError("Unrecognized project application")
-    if jsondict["application"] == "tailor":
-        file_version = Version(jsondict["version"])
-        if Version(file_version.base_version) < Version("2.0"):
-            model = load_legacy_project(jsondict)
-        else:
-            model = Project.model_validate(jsondict)
-        load_project_from_model(project, model)
+    load_project_from_model(project, decode_project(jsondata))
 
 
 def save_project_to_model(project: "MainWindow"):
@@ -111,6 +122,7 @@ def snapshot_data_sheet(sheet):
         ),
         "column_metadata": copy.deepcopy(sheet.model._metadata),
         "excluded": {key: sorted(rows) for key, rows in data._excluded.items()},
+        "cell_formulas": copy.deepcopy(data._cell_formulas),
     }
 
 
@@ -162,11 +174,22 @@ def collect_project_state(project, sheet_serializer):
             if hasattr(project, "window_mode")
             else {},
             "results": snapshot(project),
+            "hidden_rows": {
+                str(tab.id): sorted(tab.model.data_model._hidden_rows)
+                for tab in tabs if isinstance(tab, DataSheet) and tab.model.data_model._hidden_rows
+            },
+            "ai_chat": project.ai_mode.snapshot() if hasattr(project, "ai_mode") else {},
         },
     }
 
 
-def load_project_from_model(project: "MainWindow", model: Project):
+def load_project_from_model(project: "MainWindow", model: Project, *, frames=None):
+    for _stage in restore_project_steps(project, model, frames=frames):
+        pass
+
+
+def restore_project_steps(project: "MainWindow", model: Project, *, frames=None):
+    """Restore native Qt objects in discrete steps on the GUI thread."""
     from tailor.annotation_validation import validate_annotation
     for saved in [*model.plots,*model.multiplots]:
         if len(saved.annotations)>500 or len({r.get('id') for r in saved.annotations})!=len(saved.annotations):
@@ -179,8 +202,15 @@ def load_project_from_model(project: "MainWindow", model: Project):
     # load all data sheets for reference
     data_sheet_by_id: dict[int, DataSheet] = {}
     for sheet_model in model.sheets:
-        sheet = load_data_sheet(project, sheet_model)
+        frame = frames.pop(sheet_model.id) if frames is not None else None
+        sheet = load_data_sheet(project, sheet_model, frame=frame)
         data_sheet_by_id[sheet.id] = sheet
+        rows = model.view_state.get("hidden_rows", {}).get(str(sheet.id), [])
+        sheet.model.data_model._hidden_rows = {
+            row for row in rows if type(row) is int and 0 <= row < sheet.model.rowCount()
+        }
+        sheet.sync_hidden_rows()
+        yield
 
     # load plots and add tabs to app
     plot_tab_by_id: dict[int, PlotTab] = {}
@@ -189,6 +219,7 @@ def load_project_from_model(project: "MainWindow", model: Project):
         plot_tab = load_plot(project=project, model=saved_plot, data_sheet=sheet,
                              hidden_source=f"plot_{saved_plot.id}" not in model.tab_order)
         plot_tab_by_id[plot_tab.id] = plot_tab
+        yield
 
     # load multiplots and add tabs to app
     multiplot_tab_by_id: dict[int, MultiPlotTab] = {}
@@ -197,6 +228,7 @@ def load_project_from_model(project: "MainWindow", model: Project):
             project=project, model=multiplot_model, plots=plot_tab_by_id
         )
         multiplot_tab_by_id[multiplot_tab.id] = multiplot_tab
+        yield
 
     from tailor.result_pages import page, refresh_processing, restore_order
 
@@ -216,16 +248,20 @@ def load_project_from_model(project: "MainWindow", model: Project):
         else:
             raise ValueError(f"Unknown document type: {type_}")
         project.ui.tabWidget.addTab(tab, tab.name)
+        yield
     for plot in plot_tab_by_id.values():
         view = getattr(plot, "advanced_view", None)
         if view is not None:
             view.render()
+            yield
     from tailor.fit_results import show_result
 
     for plot in project.get_plots():
         for record in plot.fit_records:
             show_result(plot, record, focus=False)
+            yield
     refresh_processing(project)
+    yield
     # One aggregate tab replaces legacy individual result tabs, preserving the
     # first occurrence's position. Missing optional notebooks are ignored.
     order = []
@@ -251,6 +287,8 @@ def load_project_from_model(project: "MainWindow", model: Project):
     project.ui.tabWidget.setCurrentIndex(model.current_tab)
     if hasattr(project, "window_mode"):
         project.window_mode.restore(model.view_state.get("windows", {}))
+    if hasattr(project, "ai_mode"):
+        project.ai_mode.restore(model.view_state.get("ai_chat", {}))
     if getattr(project,'_defer_project_restore',False):
         documents=[*multiplot_tab_by_id.values(),*plot_tab_by_id.values()]
         pending=[doc for doc in documents if getattr(doc,'_inspector_initializing',False)]
@@ -278,10 +316,23 @@ def save_data_sheet(data_sheet: DataSheet) -> Sheet:
         calculated_column_expression=data_model._calculated_column_expression,
         column_metadata=data_sheet.model._metadata,
         excluded={key: sorted(rows) for key, rows in data_model._excluded.items()},
+        cell_formulas=copy.deepcopy(data_model._cell_formulas),
     )
 
 
-def load_data_sheet(app: "MainWindow", model: Sheet) -> DataSheet:
+def prepare_sheet_frame(model):
+    frame = pd.DataFrame.from_dict(model.data)
+    for key, values in model.data.items():
+        # A missing cell can make pandas infer float64 and round large integers.
+        column = frame[key]
+        if (pd.api.types.is_float_dtype(column.dtype)
+                and (column.min() <= -(2**53) or column.max() >= 2**53)
+                and any(type(value) is int and abs(value) > 2**53 for value in values)):
+            frame[key] = pd.Series(values, dtype=object)
+    return frame
+
+
+def load_data_sheet(app: "MainWindow", model: Sheet, *, frame=None) -> DataSheet:
     data_sheet = getattr(app, '_restore_reusable_sheet', None)
     if data_sheet is None:
         data_sheet = DataSheet(name=model.name, id=model.id, main_window=app)
@@ -293,10 +344,11 @@ def load_data_sheet(app: "MainWindow", model: Sheet) -> DataSheet:
     data_sheet._default_sheet = model.default_sheet
     data_sheet.model.beginResetModel()
     data = data_sheet.model.data_model
-    data._data = pd.DataFrame.from_dict(model.data)
+    data._data = prepare_sheet_frame(model) if frame is None else frame
     data._new_col_num = model.new_col_num
     data._col_names = model.col_names
     data._calculated_column_expression = model.calculated_column_expression
+    data._cell_formulas=copy.deepcopy(model.cell_formulas)
     data._excluded = {
         key: set(rows)
         for key, rows in model.excluded.items()
@@ -312,18 +364,22 @@ def load_data_sheet(app: "MainWindow", model: Sheet) -> DataSheet:
 
 
 def save_plot(plot: PlotTab):
+    native_pending = getattr(plot, '_native_source_pending', False)
     if hasattr(plot, "extras"):
         plot.extras.snapshot()
     view = getattr(plot, "advanced_view", None)
     if view and view.native:
         view.native.snapshot()
     parameters = [
-        Parameter(name=p.name, value=p.value, min=p.min, max=p.max, vary=p.vary)
+        Parameter(name=p.name, value=p.value, min=p.min, max=p.max, vary=p.vary, manual=p.manual)
         for p in plot.model._parameters.values()
     ]
     refresh_records(plot, check_data=True)
     plot.model.verify_best_fit_data()
     best_fit = plot.model.best_fit is not None
+    annotations = None if native_pending else getattr(plot, "annotations", None)
+    annotation_records = getattr(plot, "_pending_annotation_records",
+                                 annotations.records if annotations is not None else [])
     return Plot(
         name=plot.name,
         id=plot.id,
@@ -343,8 +399,8 @@ def save_plot(plot: PlotTab):
         fit_domain=plot.model._fit_domain,
         use_fit_domain=plot.model._use_fit_domain,
         best_fit=best_fit,
-        show_initial_fit=plot.ui.show_initial_fit.isChecked(),
-        draw_curve_option=plot.get_draw_curve_option(),
+        show_initial_fit=False if native_pending else plot.ui.show_initial_fit.isChecked(),
+        draw_curve_option=next(iter(DRAW_CURVE_OPTIONS)) if native_pending else plot.get_draw_curve_option(),
         curve_style=plot.curve_style.to_dict(),
         fit_preset_key=plot.model.fit_preset_key,
         legend_label=plot.model.legend_label,
@@ -352,7 +408,7 @@ def save_plot(plot: PlotTab):
         fit_records=copy.deepcopy(plot.fit_records),
         active_fit_id=plot.active_fit_id,
         graph_settings=plot.presentation.to_dict(),
-        annotations=copy.deepcopy(plot.annotations.records),
+        annotations=copy.deepcopy(annotation_records),
     )
 
 
@@ -405,16 +461,19 @@ def load_plot(project: "MainWindow", model: Plot, data_sheet: DataSheet, *, hidd
         defer_inspector=deferred,
         initial_style=CurveStyle(**model.curve_style),
         hidden_source=hidden_source,
+        defer_source_controls=deferred and hidden_source,
     )
     if hasattr(project,"_restore_created"):project._restore_created.append(plot_tab)
     if deferred:
         plot_tab._inspector_timer.stop()
-        hold_restoring_inspector(plot_tab)
+        if not hidden_source:
+            hold_restoring_inspector(plot_tab)
     plot_tab._project_restore_pending=deferred
     # Restoring controls is not an edit: avoid their connected redraw/model slots.
     blockers=[QtCore.QSignalBlocker(w) for w in (
         plot_tab.ui.show_initial_fit,plot_tab.ui.draw_curve_option)]
     plot_tab.model.legend_label = model.legend_label
+    plot_tab.model.worksheet_filters = tuple(model.graph_settings.get("extra_settings", {}).get("worksheet_filters") or ())
     plot_tab.model.legend_visible = model.legend_visible
     plot_tab.model.x_label = model.x_label
     plot_tab.model.y_label = model.y_label
@@ -422,13 +481,14 @@ def load_plot(project: "MainWindow", model: Plot, data_sheet: DataSheet, *, hidd
     plot_tab.model.x_max = model.x_max
     plot_tab.model.y_min = model.y_min
     plot_tab.model.y_max = model.y_max
-    from tailor.fit_presets import get_preset
+    if model.fit_preset_key:
+        from tailor.fit_presets import get_preset
 
-    try:
-        get_preset(model.fit_preset_key)
-        plot_tab.model.fit_preset_key = model.fit_preset_key
-    except (ValueError, TypeError):
-        plot_tab.model.fit_preset_key = None
+        try:
+            get_preset(model.fit_preset_key)
+            plot_tab.model.fit_preset_key = model.fit_preset_key
+        except (ValueError, TypeError):
+            plot_tab.model.fit_preset_key = None
     plot_tab.model.update_model_expression(model.modelexpression, use_column_ids=True)
     for parameter in model.parameters:
         plot_tab.model._parameters[parameter.name] = plot_model.Parameter(
@@ -456,6 +516,13 @@ def load_plot(project: "MainWindow", model: Plot, data_sheet: DataSheet, *, hidd
     plot_tab.ui.draw_curve_option.setCurrentIndex(option_idx)
     if model.graph_settings.get("extra_settings",{}).get("advanced"):plot_tab.ui.plot_widget.hide()
     plot_tab.presentation.load(model.graph_settings)
+    plot_tab.model.fit_solver = dict(plot_tab.presentation.extra_settings.get("fit_solver") or {})
+    plot_tab.model.fit_options = dict(plot_tab.presentation.extra_settings.get("fit_options") or {})
+    plot_tab.model.linear_slope = plot_tab.presentation.extra_settings.get("linear_slope")
+    anchor = plot_tab.presentation.extra_settings.get("linear_point")
+    plot_tab.model.linear_point = tuple(anchor) if anchor is not None else None
+    crossing = plot_tab.presentation.extra_settings.get("linear_intercept")
+    plot_tab.model.linear_intercept = tuple(crossing) if crossing is not None else None
     plot_tab.presentation.extra_settings.setdefault('derived_default_width', 5.0)
     plot_tab.presentation.legend["visible"] = model.legend_visible
     plot_tab._clear_remembered_zoom()
@@ -472,6 +539,8 @@ def load_plot(project: "MainWindow", model: Plot, data_sheet: DataSheet, *, hidd
         plot_tab.error_controls.sync()
         plot_tab.preset_controls.sync_model()
         plot_tab.annotations.load(model.annotations)
+        if hasattr(plot_tab, "_pending_annotation_records"):
+            del plot_tab._pending_annotation_records
         advanced=plot_tab.presentation.extra_settings.get('advanced')
         if advanced and not hidden_source:
             from tailor.advanced_plotting import install_view
@@ -481,11 +550,15 @@ def load_plot(project: "MainWindow", model: Plot, data_sheet: DataSheet, *, hidd
         release_restoring_inspector(plot_tab)
         for host in getattr(plot_tab,'_restore_hosts',[]):
             if hasattr(host,'fit_router'):host.fit_router.refresh()
-    if deferred:plot_tab.inspector_ready.connect(finish)
-    else:finish()
+    if deferred:
+        plot_tab._pending_annotation_records = copy.deepcopy(model.annotations)
+        plot_tab.inspector_ready.connect(finish)
+    else:
+        finish()
     plot_tab._source_changed = True
-    plot_tab.refresh_ui()
-    plot_tab.presentation.apply_axes()
+    if not deferred or not hidden_source:
+        plot_tab.refresh_ui()
+        plot_tab.presentation.apply_axes()
     return plot_tab
 
 
@@ -573,7 +646,7 @@ def load_multiplot(
         if advanced:
             from tailor.advanced_plotting import install_view
             install_view(multiplot_tab,advanced,deferred=True,restoring=True)
-        multiplot_tab.draw_plot()
+        multiplot_tab.refresh_ui()
         release_restoring_inspector(multiplot_tab)
     if deferred:multiplot_tab.inspector_ready.connect(finish)
     else:finish()

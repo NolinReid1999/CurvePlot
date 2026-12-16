@@ -16,7 +16,7 @@ class ParameterHistory(QtCore.QObject):
     def state(self):
         p = self.plot.model._parameters[self.name]
         return (
-            (p.value, p.min, p.max, p.vary),
+            (p.value, p.min, p.max, p.vary, p.manual),
             {r["id"]: r["stale"] for r in self.plot.fit_records},
         )
 
@@ -37,7 +37,7 @@ class ParameterHistory(QtCore.QObject):
             if name not in plot.model._parameters:
                 return
             p = plot.model._parameters[name]
-            p.value, p.min, p.max, p.vary = state[0]
+            p.value, p.min, p.max, p.vary, p.manual = state[0]
             for record in plot.fit_records:
                 if record["id"] in state[1]:
                     record["stale"] = state[1][record["id"]]
@@ -62,6 +62,7 @@ def configuration_edit(method):
                 "expression": plot.model._model_expression,
                 "preset": plot.model.fit_preset_key,
                 "custom_selected":control._custom_selected,
+                "manual_family":control.manual_family,
                 "parameters": copy.deepcopy(plot.model._parameters),
                 "active": plot.active_fit_id,
                 "modify": actions.modify_id if actions else None,
@@ -78,12 +79,16 @@ def configuration_edit(method):
             plot.fit_actions.current_id = None
         if hasattr(plot, "fit_actions"):
             plot.fit_actions.sync()
-        control.manual_peaks.arm(False)
+        control.manual_peaks.reset()
         with QtCore.QSignalBlocker(control.manual_peaks.button):
             control.manual_peaks.button.setChecked(False)
         after = snapshot()
+        control.initial.remember_model_edit(after)
 
         def restore(target, state):
+            target.preset_controls.initial.clear()
+            target.preset_controls.live_fit.clear()
+            target.preset_controls.manual_family=state['manual_family']
             target.preset_controls._custom_selected=state['custom_selected']
             target.model.fit_preset_key = state["preset"]
             target.model.update_model_expression(
@@ -109,7 +114,9 @@ def configuration_edit(method):
             active = next((r for r in target.fit_records if r["id"]==target.active_fit_id and not r["stale"]),None)
             target.model.best_fit = StoredFit(active,target.model) if active else None
             target.update_model_curves()
-            target.plot_best_fit()
+            if state.get("guess_pending"):
+                target.preset_controls.initial.queue(True)
+                target.preset_controls.initial.remember_model_edit(state)
 
         from tailor.text_style_controls import record_view_edit
 

@@ -1,0 +1,3699 @@
+[
+  {
+    "id": "01",
+    "key": "axis_title_focus",
+    "name": "轴标题优先",
+    "category": "upgraded",
+    "palette": "okabe_ito",
+    "despine": true,
+    "description": "衬线粗体轴标题突出测量对象与单位；去上/右框，刻度与曲线优雅退后。",
+    "curves": [
+      {
+        "color": "#2B6CB0",
+        "line_width": 2.1,
+        "line_style": "solid"
+      },
+      {
+        "color": "#B85D3B",
+        "line_width": 1.7,
+        "line_style": "solid"
+      },
+      {
+        "color": "#2F857A",
+        "line_width": 1.6,
+        "line_style": "solid"
+      },
+      {
+        "color": "#7B5EA7",
+        "line_width": 1.6,
+        "line_style": "solid"
+      },
+      {
+        "color": "#C68B2C",
+        "line_width": 1.6,
+        "line_style": "solid"
+      },
+      {
+        "color": "#5E7184",
+        "line_width": 1.5,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Georgia",
+        "size": 16,
+        "color": "#162B45",
+        "bold": true
+      },
+      "x_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#5B6B7D",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Georgia",
+        "size": 16,
+        "color": "#162B45",
+        "bold": true
+      },
+      "y_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#5B6B7D",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Georgia",
+        "size": 16,
+        "color": "#162B45",
+        "bold": true
+      },
+      "top_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#5B6B7D",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Georgia",
+        "size": 16,
+        "color": "#162B45",
+        "bold": true
+      },
+      "right_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#5B6B7D",
+        "bold": false
+      },
+      "legend": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#4A5A6D",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#5B6B7D",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#4A5D73",
+        "axis_width": 1.0,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#4A5D73",
+        "axis_width": 1.0,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#4A5D73",
+        "axis_width": 1.0,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#4A5D73",
+        "axis_width": 1.0,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 4,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 22,
+      "right": 20,
+      "bottom": 26,
+      "left": 30
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"axis_title_focus\") 应用「轴标题优先」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "02",
+    "key": "precision_readout",
+    "name": "刻度读数优先",
+    "category": "upgraded",
+    "palette": "okabe_ito",
+    "despine": false,
+    "description": "等宽数字刻度与低透明度参照网格，专为高精度读值与仪器校准设计。",
+    "curves": [
+      {
+        "color": "#1F6FA3",
+        "line_width": 2.0,
+        "line_style": "solid"
+      },
+      {
+        "color": "#2E8B78",
+        "line_width": 1.7,
+        "line_style": "solid"
+      },
+      {
+        "color": "#C26D32",
+        "line_width": 1.6,
+        "line_style": "solid"
+      },
+      {
+        "color": "#6A5ACD",
+        "line_width": 1.6,
+        "line_style": "solid"
+      },
+      {
+        "color": "#B83B5E",
+        "line_width": 1.6,
+        "line_style": "solid"
+      },
+      {
+        "color": "#5A6B7C",
+        "line_width": 1.5,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#3E566C",
+        "bold": false
+      },
+      "x_ticks": {
+        "family": "Menlo",
+        "size": 12,
+        "color": "#17324A",
+        "bold": true
+      },
+      "y_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#3E566C",
+        "bold": false
+      },
+      "y_ticks": {
+        "family": "Menlo",
+        "size": 12,
+        "color": "#17324A",
+        "bold": true
+      },
+      "top_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#3E566C",
+        "bold": false
+      },
+      "top_ticks": {
+        "family": "Menlo",
+        "size": 12,
+        "color": "#17324A",
+        "bold": true
+      },
+      "right_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#3E566C",
+        "bold": false
+      },
+      "right_ticks": {
+        "family": "Menlo",
+        "size": 12,
+        "color": "#17324A",
+        "bold": true
+      },
+      "legend": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#506578",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#3E566C",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#3D5870",
+        "axis_width": 1.1,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#B7CADB",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.45,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": true,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#3D5870",
+        "axis_width": 1.1,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#B7CADB",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.45,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": true,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#3D5870",
+        "axis_width": 1.1,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#B7CADB",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.45,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#3D5870",
+        "axis_width": 1.1,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#B7CADB",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.45,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 3,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 20,
+      "right": 24,
+      "bottom": 24,
+      "left": 28
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"precision_readout\") 应用「刻度读数优先」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "03",
+    "key": "legend_clarity",
+    "name": "图例优先",
+    "category": "upgraded",
+    "palette": "npg",
+    "despine": true,
+    "description": "清爽浅底圆角图例卡片与舒朗行距，适合先辨认实验分组再看走势。",
+    "curves": [
+      {
+        "color": "#3B4F9E",
+        "line_width": 2.2,
+        "line_style": "solid"
+      },
+      {
+        "color": "#12827A",
+        "line_width": 2.0,
+        "line_style": "solid"
+      },
+      {
+        "color": "#C45B28",
+        "line_width": 1.9,
+        "line_style": "solid"
+      },
+      {
+        "color": "#8C4A8E",
+        "line_width": 1.9,
+        "line_style": "solid"
+      },
+      {
+        "color": "#C48A1D",
+        "line_width": 1.9,
+        "line_style": "solid"
+      },
+      {
+        "color": "#56687A",
+        "line_width": 1.8,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#3B4A5E",
+        "bold": false
+      },
+      "x_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#606E80",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#3B4A5E",
+        "bold": false
+      },
+      "y_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#606E80",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#3B4A5E",
+        "bold": false
+      },
+      "top_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#606E80",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#3B4A5E",
+        "bold": false
+      },
+      "right_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#606E80",
+        "bold": false
+      },
+      "legend": {
+        "family": "Avenir Next",
+        "size": 12.5,
+        "color": "#1D3354",
+        "bold": true
+      },
+      "annotation:default": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#5A6B82",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#5A6B82",
+        "axis_width": 0.9,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#5A6B82",
+        "axis_width": 0.9,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#5A6B82",
+        "axis_width": 0.9,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#5A6B82",
+        "axis_width": 0.9,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 6,
+      "border": true,
+      "background": true,
+      "position": null,
+      "border_style": {
+        "color": "#C3D3EA",
+        "line_width": 1.0,
+        "opacity": 1.0
+      },
+      "background_style": {
+        "color": "#F2F6FD",
+        "opacity": 0.92
+      }
+    },
+    "margins": {
+      "top": 22,
+      "right": 22,
+      "bottom": 22,
+      "left": 26
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"legend_clarity\") 应用「图例优先」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "04",
+    "key": "focus_highlight",
+    "name": "主曲线优先",
+    "category": "upgraded",
+    "palette": "focus_blue",
+    "despine": true,
+    "description": "主信号深蓝加粗强调，对照曲线退为克制灰阶，第一眼锁定结论。",
+    "curves": [
+      {
+        "color": "#135D9E",
+        "line_width": 3.0,
+        "line_style": "solid"
+      },
+      {
+        "color": "#8E9BA6",
+        "line_width": 1.4,
+        "line_style": "dash"
+      },
+      {
+        "color": "#AEB8C2",
+        "line_width": 1.2,
+        "line_style": "dot"
+      },
+      {
+        "color": "#CBD4DC",
+        "line_width": 1.2,
+        "line_style": "dashdot"
+      },
+      {
+        "color": "#64748B",
+        "line_width": 1.2,
+        "line_style": "solid"
+      },
+      {
+        "color": "#475569",
+        "line_width": 1.2,
+        "line_style": "dash"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Helvetica Neue",
+        "size": 14,
+        "color": "#2F3E4E",
+        "bold": false
+      },
+      "x_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#637282",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Helvetica Neue",
+        "size": 14,
+        "color": "#2F3E4E",
+        "bold": false
+      },
+      "y_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#637282",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Helvetica Neue",
+        "size": 14,
+        "color": "#2F3E4E",
+        "bold": false
+      },
+      "top_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#637282",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Helvetica Neue",
+        "size": 14,
+        "color": "#2F3E4E",
+        "bold": false
+      },
+      "right_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#637282",
+        "bold": false
+      },
+      "legend": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#3D4C5C",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#637282",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#6B7885",
+        "axis_width": 0.85,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.25,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#6B7885",
+        "axis_width": 0.85,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.25,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": true,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#6B7885",
+        "axis_width": 0.85,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.25,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#6B7885",
+        "axis_width": 0.85,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.25,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 4,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 20,
+      "right": 20,
+      "bottom": 22,
+      "left": 24
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"focus_highlight\") 应用「主曲线优先」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "05",
+    "key": "balanced_compare",
+    "name": "多曲线等权对比",
+    "category": "upgraded",
+    "palette": "okabe_ito",
+    "despine": true,
+    "description": "等线宽 6 色色盲友好方案，适合多组实验曲线平等对比。",
+    "curves": [
+      {
+        "color": "#0072B2",
+        "line_width": 2.1,
+        "line_style": "solid"
+      },
+      {
+        "color": "#D55E00",
+        "line_width": 2.1,
+        "line_style": "solid"
+      },
+      {
+        "color": "#009E73",
+        "line_width": 2.1,
+        "line_style": "solid"
+      },
+      {
+        "color": "#CC79A7",
+        "line_width": 2.1,
+        "line_style": "solid"
+      },
+      {
+        "color": "#E69F00",
+        "line_width": 2.1,
+        "line_style": "solid"
+      },
+      {
+        "color": "#56B4E9",
+        "line_width": 2.1,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Helvetica Neue",
+        "size": 14,
+        "color": "#243540",
+        "bold": false
+      },
+      "x_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#50626E",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Helvetica Neue",
+        "size": 14,
+        "color": "#243540",
+        "bold": false
+      },
+      "y_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#50626E",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Helvetica Neue",
+        "size": 14,
+        "color": "#243540",
+        "bold": false
+      },
+      "top_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#50626E",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Helvetica Neue",
+        "size": 14,
+        "color": "#243540",
+        "bold": false
+      },
+      "right_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#50626E",
+        "bold": false
+      },
+      "legend": {
+        "family": "Helvetica Neue",
+        "size": 11.5,
+        "color": "#2C3E4A",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#50626E",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#51616A",
+        "axis_width": 0.95,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#D4DDE4",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": true,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#51616A",
+        "axis_width": 0.95,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#D4DDE4",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": true,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#51616A",
+        "axis_width": 0.95,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#D4DDE4",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#51616A",
+        "axis_width": 0.95,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#D4DDE4",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 5,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 22,
+      "right": 22,
+      "bottom": 22,
+      "left": 26
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"balanced_compare\") 应用「多曲线等权对比」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "06",
+    "key": "annotation_story",
+    "name": "注释优先",
+    "category": "upgraded",
+    "palette": "npg",
+    "despine": true,
+    "description": "重点色标注与细虚参考线突出关键峰位/阈值，曲线柔和陪衬。",
+    "curves": [
+      {
+        "color": "#4D5E91",
+        "line_width": 2.0,
+        "line_style": "solid"
+      },
+      {
+        "color": "#4C857E",
+        "line_width": 1.6,
+        "line_style": "solid"
+      },
+      {
+        "color": "#AD744F",
+        "line_width": 1.5,
+        "line_style": "solid"
+      },
+      {
+        "color": "#7C3AED",
+        "line_width": 1.5,
+        "line_style": "solid"
+      },
+      {
+        "color": "#9B6A8C",
+        "line_width": 1.5,
+        "line_style": "solid"
+      },
+      {
+        "color": "#6E7B8B",
+        "line_width": 1.5,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#3D3A4D",
+        "bold": false
+      },
+      "x_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#666175",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#3D3A4D",
+        "bold": false
+      },
+      "y_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#666175",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#3D3A4D",
+        "bold": false
+      },
+      "top_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#666175",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#3D3A4D",
+        "bold": false
+      },
+      "right_ticks": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#666175",
+        "bold": false
+      },
+      "legend": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#544F63",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Helvetica Neue",
+        "size": 13,
+        "color": "#7C3AED",
+        "bold": true
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#6F6880",
+        "axis_width": 0.9,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#6F6880",
+        "axis_width": 0.9,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#6F6880",
+        "axis_width": 0.9,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#6F6880",
+        "axis_width": 0.9,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 4,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 22,
+      "right": 22,
+      "bottom": 22,
+      "left": 24
+    },
+    "background": "light",
+    "guide": {
+      "color": "#7C3AED",
+      "linestyle": "dash",
+      "width": 1.3
+    },
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"annotation_story\") 应用「注释优先」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "07",
+    "key": "bold_poster",
+    "name": "大字粗线",
+    "category": "upgraded",
+    "palette": "aaas",
+    "despine": true,
+    "description": "清晰大字号与厚实线条，适合海报与远距观看，兼顾防裁切。",
+    "curves": [
+      {
+        "color": "#1557A0",
+        "line_width": 3.2,
+        "line_style": "solid"
+      },
+      {
+        "color": "#C24A22",
+        "line_width": 2.8,
+        "line_style": "solid"
+      },
+      {
+        "color": "#117A65",
+        "line_width": 2.6,
+        "line_style": "solid"
+      },
+      {
+        "color": "#6B3FA0",
+        "line_width": 2.6,
+        "line_style": "solid"
+      },
+      {
+        "color": "#C4820E",
+        "line_width": 2.6,
+        "line_style": "solid"
+      },
+      {
+        "color": "#334155",
+        "line_width": 2.5,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Avenir Next",
+        "size": 17,
+        "color": "#111F32",
+        "bold": true
+      },
+      "x_ticks": {
+        "family": "Avenir Next",
+        "size": 13.5,
+        "color": "#1E2D3D",
+        "bold": true
+      },
+      "y_label": {
+        "family": "Avenir Next",
+        "size": 17,
+        "color": "#111F32",
+        "bold": true
+      },
+      "y_ticks": {
+        "family": "Avenir Next",
+        "size": 13.5,
+        "color": "#1E2D3D",
+        "bold": true
+      },
+      "top_label": {
+        "family": "Avenir Next",
+        "size": 17,
+        "color": "#111F32",
+        "bold": true
+      },
+      "top_ticks": {
+        "family": "Avenir Next",
+        "size": 13.5,
+        "color": "#1E2D3D",
+        "bold": true
+      },
+      "right_label": {
+        "family": "Avenir Next",
+        "size": 17,
+        "color": "#111F32",
+        "bold": true
+      },
+      "right_ticks": {
+        "family": "Avenir Next",
+        "size": 13.5,
+        "color": "#1E2D3D",
+        "bold": true
+      },
+      "legend": {
+        "family": "Avenir Next",
+        "size": 13,
+        "color": "#111F32",
+        "bold": true
+      },
+      "annotation:default": {
+        "family": "Avenir Next",
+        "size": 13,
+        "color": "#1E2D3D",
+        "bold": true
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#1E3247",
+        "axis_width": 1.6,
+        "direction": "out",
+        "tick_length": 5.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#1E3247",
+        "axis_width": 1.6,
+        "direction": "out",
+        "tick_length": 5.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#1E3247",
+        "axis_width": 1.6,
+        "direction": "out",
+        "tick_length": 5.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#1E3247",
+        "axis_width": 1.6,
+        "direction": "out",
+        "tick_length": 5.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 6,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 24,
+      "right": 24,
+      "bottom": 26,
+      "left": 28
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"bold_poster\") 应用「大字粗线」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "08",
+    "key": "dense_compact",
+    "name": "小字细线",
+    "category": "upgraded",
+    "palette": "npg",
+    "despine": false,
+    "description": "紧凑精细发丝线与安全留白，为密集谱线与多子图留出空间。",
+    "curves": [
+      {
+        "color": "#285882",
+        "line_width": 1.25,
+        "line_style": "solid"
+      },
+      {
+        "color": "#A45B3F",
+        "line_width": 1.05,
+        "line_style": "solid"
+      },
+      {
+        "color": "#2E7062",
+        "line_width": 0.95,
+        "line_style": "solid"
+      },
+      {
+        "color": "#6C568C",
+        "line_width": 0.95,
+        "line_style": "solid"
+      },
+      {
+        "color": "#B08234",
+        "line_width": 0.95,
+        "line_style": "solid"
+      },
+      {
+        "color": "#5F6F7F",
+        "line_width": 0.95,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Helvetica Neue",
+        "size": 11.5,
+        "color": "#25364A",
+        "bold": false
+      },
+      "x_ticks": {
+        "family": "Helvetica Neue",
+        "size": 9.5,
+        "color": "#45586C",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Helvetica Neue",
+        "size": 11.5,
+        "color": "#25364A",
+        "bold": false
+      },
+      "y_ticks": {
+        "family": "Helvetica Neue",
+        "size": 9.5,
+        "color": "#45586C",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Helvetica Neue",
+        "size": 11.5,
+        "color": "#25364A",
+        "bold": false
+      },
+      "top_ticks": {
+        "family": "Helvetica Neue",
+        "size": 9.5,
+        "color": "#45586C",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Helvetica Neue",
+        "size": 11.5,
+        "color": "#25364A",
+        "bold": false
+      },
+      "right_ticks": {
+        "family": "Helvetica Neue",
+        "size": 9.5,
+        "color": "#45586C",
+        "bold": false
+      },
+      "legend": {
+        "family": "Helvetica Neue",
+        "size": 9.5,
+        "color": "#2C4057",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Helvetica Neue",
+        "size": 9.5,
+        "color": "#45586C",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#4E5F70",
+        "axis_width": 0.75,
+        "direction": "in",
+        "tick_length": 3.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#4E5F70",
+        "axis_width": 0.75,
+        "direction": "in",
+        "tick_length": 3.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#4E5F70",
+        "axis_width": 0.75,
+        "direction": "in",
+        "tick_length": 3.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#4E5F70",
+        "axis_width": 0.75,
+        "direction": "in",
+        "tick_length": 3.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 2,
+      "spacing": 2,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 14,
+      "right": 14,
+      "bottom": 16,
+      "left": 18
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"dense_compact\") 应用「小字细线」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "09",
+    "key": "mono_print",
+    "name": "黑白印刷",
+    "category": "upgraded",
+    "palette": "focus_blue",
+    "despine": false,
+    "description": "纯灰度 + 线型 + 空心几何点形三重编码，满足无损黑白印刷。",
+    "curves": [
+      {
+        "color": "#141414",
+        "line_width": 2.0,
+        "line_style": "solid",
+        "marker": "o",
+        "marker_fill": false,
+        "marker_size": 5.5
+      },
+      {
+        "color": "#4D4D4D",
+        "line_width": 1.6,
+        "line_style": "dash",
+        "marker": "s",
+        "marker_fill": false,
+        "marker_size": 5.5
+      },
+      {
+        "color": "#767676",
+        "line_width": 1.4,
+        "line_style": "dot",
+        "marker": "t",
+        "marker_fill": false,
+        "marker_size": 5.5
+      },
+      {
+        "color": "#999999",
+        "line_width": 1.3,
+        "line_style": "dashdot",
+        "marker": "d",
+        "marker_fill": false,
+        "marker_size": 5.5
+      },
+      {
+        "color": "#2F2F2F",
+        "line_width": 1.6,
+        "line_style": "longdash",
+        "marker": "+",
+        "marker_fill": false,
+        "marker_size": 5.5
+      },
+      {
+        "color": "#606060",
+        "line_width": 1.4,
+        "line_style": "shortdash",
+        "marker": "x",
+        "marker_fill": false,
+        "marker_size": 5.5
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Times New Roman",
+        "size": 14,
+        "color": "#111111",
+        "bold": true
+      },
+      "x_ticks": {
+        "family": "Times New Roman",
+        "size": 11,
+        "color": "#222222",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Times New Roman",
+        "size": 14,
+        "color": "#111111",
+        "bold": true
+      },
+      "y_ticks": {
+        "family": "Times New Roman",
+        "size": 11,
+        "color": "#222222",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Times New Roman",
+        "size": 14,
+        "color": "#111111",
+        "bold": true
+      },
+      "top_ticks": {
+        "family": "Times New Roman",
+        "size": 11,
+        "color": "#222222",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Times New Roman",
+        "size": 14,
+        "color": "#111111",
+        "bold": true
+      },
+      "right_ticks": {
+        "family": "Times New Roman",
+        "size": 11,
+        "color": "#222222",
+        "bold": false
+      },
+      "legend": {
+        "family": "Times New Roman",
+        "size": 11,
+        "color": "#1A1A1A",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Times New Roman",
+        "size": 10.5,
+        "color": "#333333",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#1A1A1A",
+        "axis_width": 1.05,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#1A1A1A",
+        "axis_width": 1.05,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#1A1A1A",
+        "axis_width": 1.05,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#1A1A1A",
+        "axis_width": 1.05,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 3,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 18,
+      "right": 18,
+      "bottom": 20,
+      "left": 24
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"mono_print\") 应用「黑白印刷」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "10",
+    "key": "dark_showcase",
+    "name": "深色展示",
+    "category": "upgraded",
+    "palette": "dark_soft",
+    "despine": false,
+    "description": "深邃石墨底配柔和明亮曲线、低透明度细网格与半透明暗色图例。",
+    "curves": [
+      {
+        "color": "#5CC8F0",
+        "line_width": 2.4,
+        "line_style": "solid"
+      },
+      {
+        "color": "#F6AD6E",
+        "line_width": 2.1,
+        "line_style": "solid"
+      },
+      {
+        "color": "#B89FF8",
+        "line_width": 2.0,
+        "line_style": "solid"
+      },
+      {
+        "color": "#5AD4A4",
+        "line_width": 2.0,
+        "line_style": "solid"
+      },
+      {
+        "color": "#F47D94",
+        "line_width": 2.0,
+        "line_style": "solid"
+      },
+      {
+        "color": "#E5D36A",
+        "line_width": 2.0,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Avenir Next",
+        "size": 14.5,
+        "color": "#E2E8F0",
+        "bold": true
+      },
+      "x_ticks": {
+        "family": "Menlo",
+        "size": 11,
+        "color": "#94A3B8",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Avenir Next",
+        "size": 14.5,
+        "color": "#E2E8F0",
+        "bold": true
+      },
+      "y_ticks": {
+        "family": "Menlo",
+        "size": 11,
+        "color": "#94A3B8",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Avenir Next",
+        "size": 14.5,
+        "color": "#E2E8F0",
+        "bold": true
+      },
+      "top_ticks": {
+        "family": "Menlo",
+        "size": 11,
+        "color": "#94A3B8",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Avenir Next",
+        "size": 14.5,
+        "color": "#E2E8F0",
+        "bold": true
+      },
+      "right_ticks": {
+        "family": "Menlo",
+        "size": 11,
+        "color": "#94A3B8",
+        "bold": false
+      },
+      "legend": {
+        "family": "Avenir Next",
+        "size": 11.5,
+        "color": "#DCE6F2",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Avenir Next",
+        "size": 11,
+        "color": "#CBD5E1",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#64748B",
+        "axis_width": 0.9,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#64748B",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.18,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": true,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#64748B",
+        "axis_width": 0.9,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#64748B",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.18,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": true,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#64748B",
+        "axis_width": 0.9,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#64748B",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.18,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#64748B",
+        "axis_width": 0.9,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#64748B",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.18,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 4,
+      "border": true,
+      "background": true,
+      "position": null,
+      "border_style": {
+        "color": "#334155",
+        "line_width": 1.0,
+        "opacity": 1.0
+      },
+      "background_style": {
+        "color": "#161F2C",
+        "opacity": 0.88
+      }
+    },
+    "margins": {
+      "top": 22,
+      "right": 22,
+      "bottom": 22,
+      "left": 26
+    },
+    "background": "dark",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"dark_showcase\") 应用「深色展示」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "11",
+    "key": "journal",
+    "name": "Nature / Science 期刊风",
+    "category": "publication",
+    "palette": "npg",
+    "despine": true,
+    "description": "顶级综合期刊单/双栏标准：Helvetica 无衬线、NPG 经典配色、去上/右框与外向细刻度。",
+    "curves": [
+      {
+        "color": "#E64B35",
+        "line_width": 1.9,
+        "line_style": "solid"
+      },
+      {
+        "color": "#4DBBD5",
+        "line_width": 1.9,
+        "line_style": "solid"
+      },
+      {
+        "color": "#00A087",
+        "line_width": 1.9,
+        "line_style": "solid"
+      },
+      {
+        "color": "#3C5488",
+        "line_width": 1.9,
+        "line_style": "solid"
+      },
+      {
+        "color": "#F39B7F",
+        "line_width": 1.9,
+        "line_style": "solid"
+      },
+      {
+        "color": "#8491B4",
+        "line_width": 1.9,
+        "line_style": "solid"
+      },
+      {
+        "color": "#91D1C2",
+        "line_width": 1.9,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Helvetica Neue",
+        "size": 13,
+        "color": "#111111",
+        "bold": false
+      },
+      "x_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#262626",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Helvetica Neue",
+        "size": 13,
+        "color": "#111111",
+        "bold": false
+      },
+      "y_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#262626",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Helvetica Neue",
+        "size": 13,
+        "color": "#111111",
+        "bold": false
+      },
+      "top_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#262626",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Helvetica Neue",
+        "size": 13,
+        "color": "#111111",
+        "bold": false
+      },
+      "right_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#262626",
+        "bold": false
+      },
+      "legend": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#1F1F1F",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Helvetica Neue",
+        "size": 10,
+        "color": "#262626",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#1A1A1A",
+        "axis_width": 1.0,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#1A1A1A",
+        "axis_width": 1.0,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#1A1A1A",
+        "axis_width": 1.0,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#1A1A1A",
+        "axis_width": 1.0,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 3,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 18,
+      "right": 18,
+      "bottom": 22,
+      "left": 24
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"journal\") 应用「Nature / Science 期刊风」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "12",
+    "key": "minimal",
+    "name": "Tufte 极简风",
+    "category": "publication",
+    "palette": "focus_blue",
+    "despine": true,
+    "description": "高数据墨水比哲学：细炭灰开放式坐标轴、零网格零装饰、克制墨水色与宽裕留白。",
+    "curves": [
+      {
+        "color": "#1E293B",
+        "line_width": 1.75,
+        "line_style": "solid"
+      },
+      {
+        "color": "#0F766E",
+        "line_width": 1.55,
+        "line_style": "solid"
+      },
+      {
+        "color": "#B45309",
+        "line_width": 1.45,
+        "line_style": "dash"
+      },
+      {
+        "color": "#6D28D9",
+        "line_width": 1.45,
+        "line_style": "solid"
+      },
+      {
+        "color": "#94A3B8",
+        "line_width": 1.4,
+        "line_style": "dot"
+      },
+      {
+        "color": "#BE123C",
+        "line_width": 1.4,
+        "line_style": "dash"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Helvetica Neue",
+        "size": 12.5,
+        "color": "#334155",
+        "bold": false
+      },
+      "x_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10,
+        "color": "#64748B",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Helvetica Neue",
+        "size": 12.5,
+        "color": "#334155",
+        "bold": false
+      },
+      "y_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10,
+        "color": "#64748B",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Helvetica Neue",
+        "size": 12.5,
+        "color": "#334155",
+        "bold": false
+      },
+      "top_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10,
+        "color": "#64748B",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Helvetica Neue",
+        "size": 12.5,
+        "color": "#334155",
+        "bold": false
+      },
+      "right_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10,
+        "color": "#64748B",
+        "bold": false
+      },
+      "legend": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#334155",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Helvetica Neue",
+        "size": 10,
+        "color": "#475569",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#64748B",
+        "axis_width": 0.75,
+        "direction": "out",
+        "tick_length": 3.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#64748B",
+        "axis_width": 0.75,
+        "direction": "out",
+        "tick_length": 3.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#64748B",
+        "axis_width": 0.75,
+        "direction": "out",
+        "tick_length": 3.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#64748B",
+        "axis_width": 0.75,
+        "direction": "out",
+        "tick_length": 3.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 4,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 26,
+      "right": 26,
+      "bottom": 26,
+      "left": 28
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"minimal\") 应用「Tufte 极简风」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "13",
+    "key": "presentation_light",
+    "name": "浅色演示风",
+    "category": "presentation",
+    "palette": "okabe_ito",
+    "despine": true,
+    "description": "面向 PPT / Keynote 浅色白底投影：大字清晰层次、2.8px 流畅主线与极轻水平网格。",
+    "curves": [
+      {
+        "color": "#1D63B8",
+        "line_width": 2.8,
+        "line_style": "solid"
+      },
+      {
+        "color": "#D95F02",
+        "line_width": 2.6,
+        "line_style": "solid"
+      },
+      {
+        "color": "#1B9E77",
+        "line_width": 2.4,
+        "line_style": "solid"
+      },
+      {
+        "color": "#7570B3",
+        "line_width": 2.4,
+        "line_style": "solid"
+      },
+      {
+        "color": "#E7298A",
+        "line_width": 2.4,
+        "line_style": "solid"
+      },
+      {
+        "color": "#666666",
+        "line_width": 2.2,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Avenir Next",
+        "size": 16,
+        "color": "#0F172A",
+        "bold": true
+      },
+      "x_ticks": {
+        "family": "Avenir Next",
+        "size": 13,
+        "color": "#475569",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Avenir Next",
+        "size": 16,
+        "color": "#0F172A",
+        "bold": true
+      },
+      "y_ticks": {
+        "family": "Avenir Next",
+        "size": 13,
+        "color": "#475569",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Avenir Next",
+        "size": 16,
+        "color": "#0F172A",
+        "bold": true
+      },
+      "top_ticks": {
+        "family": "Avenir Next",
+        "size": 13,
+        "color": "#475569",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Avenir Next",
+        "size": 16,
+        "color": "#0F172A",
+        "bold": true
+      },
+      "right_ticks": {
+        "family": "Avenir Next",
+        "size": 13,
+        "color": "#475569",
+        "bold": false
+      },
+      "legend": {
+        "family": "Avenir Next",
+        "size": 13,
+        "color": "#1E293B",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Avenir Next",
+        "size": 12.5,
+        "color": "#334155",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#475569",
+        "axis_width": 1.2,
+        "direction": "out",
+        "tick_length": 4.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.32,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#475569",
+        "axis_width": 1.2,
+        "direction": "out",
+        "tick_length": 4.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.32,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": true,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#475569",
+        "axis_width": 1.2,
+        "direction": "out",
+        "tick_length": 4.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.32,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#475569",
+        "axis_width": 1.2,
+        "direction": "out",
+        "tick_length": 4.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.32,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 5,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 22,
+      "right": 22,
+      "bottom": 26,
+      "left": 28
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"presentation_light\") 应用「浅色演示风」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "14",
+    "key": "presentation_dark",
+    "name": "深色演示风",
+    "category": "presentation",
+    "palette": "dark_soft",
+    "despine": true,
+    "description": "专为暗色 Keynote / 大屏学术汇报打造：纯黑底配高亮柔光曲线、去上/右框与极淡水平线。",
+    "curves": [
+      {
+        "color": "#38BDF8",
+        "line_width": 2.8,
+        "line_style": "solid"
+      },
+      {
+        "color": "#FB923C",
+        "line_width": 2.6,
+        "line_style": "solid"
+      },
+      {
+        "color": "#34D399",
+        "line_width": 2.5,
+        "line_style": "solid"
+      },
+      {
+        "color": "#C084FC",
+        "line_width": 2.5,
+        "line_style": "solid"
+      },
+      {
+        "color": "#F472B6",
+        "line_width": 2.4,
+        "line_style": "solid"
+      },
+      {
+        "color": "#FACC15",
+        "line_width": 2.4,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Avenir Next",
+        "size": 16,
+        "color": "#F1F5F9",
+        "bold": true
+      },
+      "x_ticks": {
+        "family": "Avenir Next",
+        "size": 13,
+        "color": "#94A3B8",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Avenir Next",
+        "size": 16,
+        "color": "#F1F5F9",
+        "bold": true
+      },
+      "y_ticks": {
+        "family": "Avenir Next",
+        "size": 13,
+        "color": "#94A3B8",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Avenir Next",
+        "size": 16,
+        "color": "#F1F5F9",
+        "bold": true
+      },
+      "top_ticks": {
+        "family": "Avenir Next",
+        "size": 13,
+        "color": "#94A3B8",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Avenir Next",
+        "size": 16,
+        "color": "#F1F5F9",
+        "bold": true
+      },
+      "right_ticks": {
+        "family": "Avenir Next",
+        "size": 13,
+        "color": "#94A3B8",
+        "bold": false
+      },
+      "legend": {
+        "family": "Avenir Next",
+        "size": 13,
+        "color": "#E2E8F0",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Avenir Next",
+        "size": 12.5,
+        "color": "#CBD5E1",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#64748B",
+        "axis_width": 1.2,
+        "direction": "out",
+        "tick_length": 4.5,
+        "minor_length": 2.5,
+        "grid_color": "#94A3B8",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.14,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#64748B",
+        "axis_width": 1.2,
+        "direction": "out",
+        "tick_length": 4.5,
+        "minor_length": 2.5,
+        "grid_color": "#94A3B8",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.14,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": true,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#64748B",
+        "axis_width": 1.2,
+        "direction": "out",
+        "tick_length": 4.5,
+        "minor_length": 2.5,
+        "grid_color": "#94A3B8",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.14,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#64748B",
+        "axis_width": 1.2,
+        "direction": "out",
+        "tick_length": 4.5,
+        "minor_length": 2.5,
+        "grid_color": "#94A3B8",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.14,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 5,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 22,
+      "right": 22,
+      "bottom": 26,
+      "left": 28
+    },
+    "background": "dark",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"presentation_dark\") 应用「深色演示风」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "15",
+    "key": "aps_physics",
+    "name": "APS 物理期刊风",
+    "category": "publication",
+    "palette": "aaas",
+    "despine": false,
+    "description": "PRL / PRB 经典物理封闭方框 + 四边朝内主次刻度，Times 衬线体，适合光谱与拟合。",
+    "curves": [
+      {
+        "color": "#0B3D91",
+        "line_width": 1.85,
+        "line_style": "solid"
+      },
+      {
+        "color": "#C02942",
+        "line_width": 1.85,
+        "line_style": "solid"
+      },
+      {
+        "color": "#1E7A46",
+        "line_width": 1.75,
+        "line_style": "solid"
+      },
+      {
+        "color": "#222222",
+        "line_width": 1.75,
+        "line_style": "solid"
+      },
+      {
+        "color": "#9A5B13",
+        "line_width": 1.7,
+        "line_style": "solid"
+      },
+      {
+        "color": "#6B3FA0",
+        "line_width": 1.7,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Times New Roman",
+        "size": 14,
+        "color": "#111111",
+        "bold": false
+      },
+      "x_ticks": {
+        "family": "Times New Roman",
+        "size": 11.5,
+        "color": "#1A1A1A",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Times New Roman",
+        "size": 14,
+        "color": "#111111",
+        "bold": false
+      },
+      "y_ticks": {
+        "family": "Times New Roman",
+        "size": 11.5,
+        "color": "#1A1A1A",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Times New Roman",
+        "size": 14,
+        "color": "#111111",
+        "bold": false
+      },
+      "top_ticks": {
+        "family": "Times New Roman",
+        "size": 11.5,
+        "color": "#1A1A1A",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Times New Roman",
+        "size": 14,
+        "color": "#111111",
+        "bold": false
+      },
+      "right_ticks": {
+        "family": "Times New Roman",
+        "size": 11.5,
+        "color": "#1A1A1A",
+        "bold": false
+      },
+      "legend": {
+        "family": "Times New Roman",
+        "size": 11,
+        "color": "#1A1A1A",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Times New Roman",
+        "size": 11,
+        "color": "#1A1A1A",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#141414",
+        "axis_width": 1.1,
+        "direction": "in",
+        "tick_length": 4.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#141414",
+        "axis_width": 1.1,
+        "direction": "in",
+        "tick_length": 4.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#141414",
+        "axis_width": 1.1,
+        "direction": "in",
+        "tick_length": 4.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#141414",
+        "axis_width": 1.1,
+        "direction": "in",
+        "tick_length": 4.5,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 3,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 18,
+      "right": 18,
+      "bottom": 22,
+      "left": 26
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"aps_physics\") 应用「APS 物理期刊风」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "16",
+    "key": "cell_bio",
+    "name": "Cell 生命科学风",
+    "category": "publication",
+    "palette": "lancet",
+    "despine": true,
+    "description": "现代生命科学与医学期刊风：柔和饱满生物配色、实心几何标记、去上/右框外向刻度。",
+    "curves": [
+      {
+        "color": "#2E86AB",
+        "line_width": 2.1,
+        "line_style": "solid",
+        "marker": "o",
+        "marker_fill": true,
+        "marker_size": 5.5
+      },
+      {
+        "color": "#E94F37",
+        "line_width": 2.1,
+        "line_style": "solid",
+        "marker": "s",
+        "marker_fill": true,
+        "marker_size": 5.5
+      },
+      {
+        "color": "#44AF69",
+        "line_width": 2.0,
+        "line_style": "solid",
+        "marker": "t",
+        "marker_fill": true,
+        "marker_size": 5.5
+      },
+      {
+        "color": "#F18F01",
+        "line_width": 2.0,
+        "line_style": "solid",
+        "marker": "d",
+        "marker_fill": true,
+        "marker_size": 5.5
+      },
+      {
+        "color": "#6C5B7B",
+        "line_width": 1.9,
+        "line_style": "solid",
+        "marker": "o",
+        "marker_fill": true,
+        "marker_size": 5.5
+      },
+      {
+        "color": "#393E41",
+        "line_width": 1.9,
+        "line_style": "solid",
+        "marker": "s",
+        "marker_fill": true,
+        "marker_size": 5.5
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#1A202C",
+        "bold": true
+      },
+      "x_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#4A5568",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#1A202C",
+        "bold": true
+      },
+      "y_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#4A5568",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#1A202C",
+        "bold": true
+      },
+      "top_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#4A5568",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#1A202C",
+        "bold": true
+      },
+      "right_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#4A5568",
+        "bold": false
+      },
+      "legend": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#2D3748",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Helvetica Neue",
+        "size": 10,
+        "color": "#4A5568",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#2D3748",
+        "axis_width": 1.05,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#2D3748",
+        "axis_width": 1.05,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#2D3748",
+        "axis_width": 1.05,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#2D3748",
+        "axis_width": 1.05,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 4,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 20,
+      "right": 20,
+      "bottom": 24,
+      "left": 26
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"cell_bio\") 应用「Cell 生命科学风」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "17",
+    "key": "ieee_engineering",
+    "name": "IEEE 工程论文风",
+    "category": "publication",
+    "palette": "aaas",
+    "despine": false,
+    "description": "电子/控制/通信双栏论文标准：封闭细框 + 轻虚线网格便于读值，颜色与线型双重编码。",
+    "curves": [
+      {
+        "color": "#005CAB",
+        "line_width": 1.8,
+        "line_style": "solid"
+      },
+      {
+        "color": "#D95319",
+        "line_width": 1.8,
+        "line_style": "dash"
+      },
+      {
+        "color": "#2E8B57",
+        "line_width": 1.7,
+        "line_style": "dot"
+      },
+      {
+        "color": "#7E2F8E",
+        "line_width": 1.7,
+        "line_style": "dashdot"
+      },
+      {
+        "color": "#C48A1D",
+        "line_width": 1.65,
+        "line_style": "solid"
+      },
+      {
+        "color": "#268BD2",
+        "line_width": 1.65,
+        "line_style": "dash"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Times New Roman",
+        "size": 13,
+        "color": "#111111",
+        "bold": false
+      },
+      "x_ticks": {
+        "family": "Times New Roman",
+        "size": 10.5,
+        "color": "#222222",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Times New Roman",
+        "size": 13,
+        "color": "#111111",
+        "bold": false
+      },
+      "y_ticks": {
+        "family": "Times New Roman",
+        "size": 10.5,
+        "color": "#222222",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Times New Roman",
+        "size": 13,
+        "color": "#111111",
+        "bold": false
+      },
+      "top_ticks": {
+        "family": "Times New Roman",
+        "size": 10.5,
+        "color": "#222222",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Times New Roman",
+        "size": 13,
+        "color": "#111111",
+        "bold": false
+      },
+      "right_ticks": {
+        "family": "Times New Roman",
+        "size": 10.5,
+        "color": "#222222",
+        "bold": false
+      },
+      "legend": {
+        "family": "Times New Roman",
+        "size": 10,
+        "color": "#1A1A1A",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Times New Roman",
+        "size": 10,
+        "color": "#222222",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#222222",
+        "axis_width": 0.95,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#94A3B8",
+        "grid_width": 0.55,
+        "grid_style": "dash",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": true,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#222222",
+        "axis_width": 0.95,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#94A3B8",
+        "grid_width": 0.55,
+        "grid_style": "dash",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": true,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#222222",
+        "axis_width": 0.95,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#94A3B8",
+        "grid_width": 0.55,
+        "grid_style": "dash",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#222222",
+        "axis_width": 0.95,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#94A3B8",
+        "grid_width": 0.55,
+        "grid_style": "dash",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 3,
+      "border": true,
+      "background": true,
+      "position": null,
+      "border_style": {
+        "color": "#94A3B8",
+        "line_width": 0.85,
+        "opacity": 1.0
+      },
+      "background_style": {
+        "color": "#FFFFFF",
+        "opacity": 0.92
+      }
+    },
+    "margins": {
+      "top": 16,
+      "right": 16,
+      "bottom": 20,
+      "left": 24
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"ieee_engineering\") 应用「IEEE 工程论文风」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "18",
+    "key": "editorial",
+    "name": "杂志叙事风",
+    "category": "scientific",
+    "palette": "npg",
+    "despine": true,
+    "description": "数据新闻叙事质感：仅保留底轴与极轻水平网格，藏蓝与砖红营造高级报告视觉。",
+    "curves": [
+      {
+        "color": "#005F73",
+        "line_width": 2.5,
+        "line_style": "solid"
+      },
+      {
+        "color": "#AE2012",
+        "line_width": 2.2,
+        "line_style": "solid"
+      },
+      {
+        "color": "#CA6702",
+        "line_width": 1.9,
+        "line_style": "solid"
+      },
+      {
+        "color": "#0A9396",
+        "line_width": 1.9,
+        "line_style": "solid"
+      },
+      {
+        "color": "#6B705C",
+        "line_width": 1.8,
+        "line_style": "solid"
+      },
+      {
+        "color": "#3D405B",
+        "line_width": 1.8,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Georgia",
+        "size": 13.5,
+        "color": "#1E293B",
+        "bold": true
+      },
+      "x_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#475569",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Georgia",
+        "size": 13.5,
+        "color": "#1E293B",
+        "bold": true
+      },
+      "y_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#475569",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Georgia",
+        "size": 13.5,
+        "color": "#1E293B",
+        "bold": true
+      },
+      "top_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#475569",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Georgia",
+        "size": 13.5,
+        "color": "#1E293B",
+        "bold": true
+      },
+      "right_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#475569",
+        "bold": false
+      },
+      "legend": {
+        "family": "Helvetica Neue",
+        "size": 11,
+        "color": "#1E293B",
+        "bold": true
+      },
+      "annotation:default": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#334155",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#334155",
+        "axis_width": 1.15,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#94A3B8",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.3,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#334155",
+        "axis_width": 1.15,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#94A3B8",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.3,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": true,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#334155",
+        "axis_width": 1.15,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#94A3B8",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.3,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#334155",
+        "axis_width": 1.15,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#94A3B8",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.3,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 4,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 24,
+      "right": 22,
+      "bottom": 24,
+      "left": 26
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"editorial\") 应用「杂志叙事风」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "19",
+    "key": "okabe_ito",
+    "name": "色盲友好标准",
+    "category": "scientific",
+    "palette": "okabe_ito",
+    "despine": true,
+    "description": "严格遵循 Okabe-Ito 无障碍配色规范，去上/右框与微弱网格，确保所有读者零误读。",
+    "curves": [
+      {
+        "color": "#0072B2",
+        "line_width": 2.2,
+        "line_style": "solid"
+      },
+      {
+        "color": "#E69F00",
+        "line_width": 2.2,
+        "line_style": "solid"
+      },
+      {
+        "color": "#009E73",
+        "line_width": 2.2,
+        "line_style": "solid"
+      },
+      {
+        "color": "#D55E00",
+        "line_width": 2.2,
+        "line_style": "solid"
+      },
+      {
+        "color": "#CC79A7",
+        "line_width": 2.2,
+        "line_style": "solid"
+      },
+      {
+        "color": "#56B4E9",
+        "line_width": 2.2,
+        "line_style": "solid"
+      },
+      {
+        "color": "#1F2937",
+        "line_width": 2.2,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#1E293B",
+        "bold": false
+      },
+      "x_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#475569",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#1E293B",
+        "bold": false
+      },
+      "y_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#475569",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#1E293B",
+        "bold": false
+      },
+      "top_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#475569",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#1E293B",
+        "bold": false
+      },
+      "right_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#475569",
+        "bold": false
+      },
+      "legend": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#1E293B",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Helvetica Neue",
+        "size": 10,
+        "color": "#475569",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#263238",
+        "axis_width": 1.0,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.25,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": true,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#263238",
+        "axis_width": 1.0,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.25,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": true,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#263238",
+        "axis_width": 1.0,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.25,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#263238",
+        "axis_width": 1.0,
+        "direction": "out",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.55,
+        "grid_style": "solid",
+        "grid_opacity": 0.25,
+        "line_visible": false,
+        "ticks_visible": false,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 4,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 20,
+      "right": 20,
+      "bottom": 24,
+      "left": 26
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"okabe_ito\") 应用「色盲友好标准」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  },
+  {
+    "id": "20",
+    "key": "viridis_seq",
+    "name": "序列渐变光谱风",
+    "category": "scientific",
+    "palette": "viridis",
+    "despine": false,
+    "description": "采用感知均匀 Viridis 连续色阶，专为温度/浓度/功率梯度扫描曲线呈现单调演化趋势。",
+    "curves": [
+      {
+        "color": "#440154",
+        "line_width": 2.0,
+        "line_style": "solid"
+      },
+      {
+        "color": "#3B528B",
+        "line_width": 2.0,
+        "line_style": "solid"
+      },
+      {
+        "color": "#21918C",
+        "line_width": 2.0,
+        "line_style": "solid"
+      },
+      {
+        "color": "#5EC962",
+        "line_width": 2.0,
+        "line_style": "solid"
+      },
+      {
+        "color": "#B5DE2B",
+        "line_width": 2.0,
+        "line_style": "solid"
+      },
+      {
+        "color": "#D8B70A",
+        "line_width": 2.0,
+        "line_style": "solid"
+      }
+    ],
+    "fonts": {
+      "x_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#1A202C",
+        "bold": false
+      },
+      "x_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#4A5568",
+        "bold": false
+      },
+      "y_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#1A202C",
+        "bold": false
+      },
+      "y_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#4A5568",
+        "bold": false
+      },
+      "top_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#1A202C",
+        "bold": false
+      },
+      "top_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#4A5568",
+        "bold": false
+      },
+      "right_label": {
+        "family": "Helvetica Neue",
+        "size": 13.5,
+        "color": "#1A202C",
+        "bold": false
+      },
+      "right_ticks": {
+        "family": "Helvetica Neue",
+        "size": 10.5,
+        "color": "#4A5568",
+        "bold": false
+      },
+      "legend": {
+        "family": "Helvetica Neue",
+        "size": 10,
+        "color": "#2D3748",
+        "bold": false
+      },
+      "annotation:default": {
+        "family": "Helvetica Neue",
+        "size": 10,
+        "color": "#4A5568",
+        "bold": false
+      }
+    },
+    "axes": {
+      "x": {
+        "color": "#2D3748",
+        "axis_width": 1.0,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "y": {
+        "color": "#2D3748",
+        "axis_width": 1.0,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "top": {
+        "color": "#2D3748",
+        "axis_width": 1.0,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      },
+      "right": {
+        "color": "#2D3748",
+        "axis_width": 1.0,
+        "direction": "in",
+        "tick_length": 4.0,
+        "minor_length": 2.5,
+        "grid_color": "#CBD5E1",
+        "grid_width": 0.6,
+        "grid_style": "solid",
+        "grid_opacity": 0.35,
+        "line_visible": true,
+        "ticks_visible": true,
+        "grid": false,
+        "minor_grid": false
+      }
+    },
+    "legend": {
+      "columns": 1,
+      "spacing": 3,
+      "border": false,
+      "background": false,
+      "position": null
+    },
+    "margins": {
+      "top": 20,
+      "right": 20,
+      "bottom": 24,
+      "left": 26
+    },
+    "background": "light",
+    "guide": {},
+    "prompt": "请用 Curve 调用 curve_apply_theme(theme=\"viridis_seq\") 应用「序列渐变光谱风」主题，随后调用 curve_preview_project 进行视觉自检，确保无文字重叠、无裁切且图例不遮挡数据。保留现有数据、轴范围与文字内容，仅在我明确要求时保存或导出。"
+  }
+]

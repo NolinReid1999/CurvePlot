@@ -1,15 +1,17 @@
 import numpy as np
+import sys
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from tailor import dialogs
 from tailor.clipboard_matrix import parse_matrix
-from tailor.clipboard_worker import ClipboardReader, ClipboardWriter
-from tailor.continuous_table import ContinuousTable, ContinuousTableView, FastHeader
+from tailor.clipboard_worker import ClipboardReader, ClipboardWriter, row_text
+from tailor.continuous_table import ContinuousTable, ContinuousTableView, RowHeader
 from tailor.qdata_model import MSG_TIMEOUT
 from tailor.sequence_dialog import SequenceDialog
 from tailor.spreadsheet_delegate import SpreadsheetDelegate
 from tailor.spreadsheet_model import SpreadsheetModel as QDataModel
 from tailor.ui_data_sheet import Ui_DataSheet
+from tailor.platform_shortcuts import shortcut
 
 
 class DataSheet(QtWidgets.QWidget):
@@ -30,8 +32,9 @@ class DataSheet(QtWidgets.QWidget):
         self.clipboard = QtWidgets.QApplication.clipboard()
 
         self._clipboard_job = None
-        self._clipboard_pending = False
         self._edit_revision = 0
+        self._worksheet_clipboard = None
+        self._filtered_rows = set()
         self.setup_data_model()
         self.model.historyChanged.connect(self._revision_changed)
 
@@ -50,22 +53,13 @@ class DataSheet(QtWidgets.QWidget):
         self.setup_table_splitter()
         self.ui.data_view.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
 
-        def cell_menu(point):
-            from tailor.exclusions import set_cells, table_cells
-
-            menu = QtWidgets.QMenu(self)
-            menu.addAction(
-                "排除选中数据", lambda: set_cells(self.model, table_cells(self), True)
-            )
-            menu.addAction(
-                "恢复选中数据", lambda: set_cells(self.model, table_cells(self), False)
-            )
-            menu.addSeparator()
-            self.column_preferences.add_context_menu(menu)
-            menu.exec(self.ui.data_view.viewport().mapToGlobal(point))
-            menu.deleteLater()
-
-        self.ui.data_view.customContextMenuRequested.connect(cell_menu)
+        self.ui.data_view.customContextMenuRequested.connect(self.cell_menu)
+        self._header_selection = None
+        self._applied_hidden_rows = set()
+        self.model.modelReset.connect(lambda: self.sync_hidden_rows(force=True))
+        self.model.rowsInserted.connect(lambda *args: self.sync_hidden_rows(force=True))
+        self.model.rowsRemoved.connect(lambda *args: self.sync_hidden_rows(force=True))
+        self.model.hiddenRowsChanged.connect(self.sync_hidden_rows)
         self.ui.horizontalLayout.setContentsMargins(0, 0, 0, 0)
         self.ui.horizontalLayout.setSpacing(3)
         header = self.ui.data_view.verticalHeader()
@@ -89,6 +83,9 @@ class DataSheet(QtWidgets.QWidget):
             (self.ui.data_view.verticalHeader(), "row"),
             (self.ui.data_view.horizontalHeader(), "column"),
         ):
+            header.sectionPressed.connect(
+                lambda _, kind=kind: self.set_header_selection(kind)
+            )
             header.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
             header.customContextMenuRequested.connect(
                 lambda point, h=header, k=kind: self.header_menu(h, k, point)
@@ -103,6 +100,7 @@ class DataSheet(QtWidgets.QWidget):
     def setup_virtual_table(self):
         original_view = self.ui.data_view
         self.ui.data_view = ContinuousTableView(self)
+        self.ui.data_view.parent_sheet = self
         self.ui.data_view.setObjectName(original_view.objectName())
         self.ui.data_view.setSizePolicy(original_view.sizePolicy())
         self.ui.horizontalLayout.replaceWidget(original_view, self.ui.data_view)
@@ -115,14 +113,12 @@ class DataSheet(QtWidgets.QWidget):
         splitter.addWidget(self.ui.data_view)
         from tailor.ui_widgets import InspectorTabs
 
-        self.property_tabs = InspectorTabs(self)
+        self.property_tabs = InspectorTabs(self, order_scope="table")
         self.ui.groupBox.setTitle("")
         self.ui.groupBox.setStyleSheet(
             "QGroupBox { border: 0; margin: 0; padding: 0; }"
         )
-        from tailor.fold_panel import FoldPanel, stack
-
-        panel = FoldPanel(self)
+        from tailor.fold_panel import stack
         source = self.ui.verticalLayout
         buttons = {}
         remainder = []
@@ -133,7 +129,6 @@ class DataSheet(QtWidgets.QWidget):
                 buttons[widget.text()] = widget
             elif widget is not None:
                 remainder.append(widget)
-        from tailor.compact_controls import help_button
         from tailor.graph_controls import row
 
         excel = QtWidgets.QPushButton("Excel")
@@ -144,8 +139,11 @@ class DataSheet(QtWidgets.QWidget):
             excel.setEnabled(False)
         csv = buttons["导出表格 CSV…"]
         csv.setText("CSV")
-        panel.add_section(
-            "导入与导出", stack(buttons["导入数据…"], row("导出", excel, csv)), True
+        from tailor.column_preferences import ColumnPreferences
+
+        panel = ColumnPreferences(
+            self, stack(row("导入", buttons["导入数据…"]),
+                        row("导出", excel, csv))
         )
         for name in ("在末尾添加行…", "添加列"):
             buttons[name].hide()
@@ -159,31 +157,23 @@ class DataSheet(QtWidgets.QWidget):
 
         self.plot_type_picker = PlotTypePicker(self, buttons["绘图…"])
         panel.add_section("绘图", self.plot_type_picker, True)
+        panel.add_section("公式与定位", self.worksheet_formula, True)
+        panel.add_section("选区操作", self.worksheet_operations.panel(), True)
         location = QtWidgets.QVBoxLayout()
         for widget in remainder:
             if widget is self.jump or widget is self.page_label:
                 location.addWidget(widget)
             else:
                 widget.hide()
-        location.addWidget(
-            help_button(
-                "双击或直接输入编辑；Tab横移；右键列名进行列操作；⌘C/⌘V复制粘贴。"
-            )
-        )
         self.ui.groupBox.hide()
-        from tailor.column_preferences import ColumnPreferences
-
-        self.column_preferences = ColumnPreferences(self)
-        self.property_tabs.addTab(self.column_preferences, "列偏好")
-        from tailor.processing_controls import ProcessingControls
-
-        self.processing_controls = ProcessingControls(self)
-        self.property_tabs.addTab(self.processing_controls, "处理")
-        self.column_preferences.add_section("定位", location)
+        panel.add_section("定位", location)
         self.property_tabs.addTab(panel, "导入与绘图")
-        from tailor.advanced_plotting import AdvancedControls
-        self.advanced_controls = AdvancedControls(self)
-        self.property_tabs.addTab(self.advanced_controls, '高级')
+        self._table_panel_placeholders = {}
+        for key, title in (("processing_controls", "处理"), ("advanced_controls", "高级")):
+            placeholder = QtWidgets.QWidget(self.property_tabs)
+            self._table_panel_placeholders[key] = placeholder
+            self.property_tabs.addTab(placeholder, title)
+        self.property_tabs.currentChanged.connect(self.load_current_table_panel)
         self.property_tabs.setCurrentWidget(panel)
         self.property_tabs.setMinimumWidth(380)
         self.property_tabs.setMaximumWidth(16777215)
@@ -201,6 +191,46 @@ class DataSheet(QtWidgets.QWidget):
 
         bind_width(splitter, self.property_tabs, "table")
 
+    @property
+    def processing_controls(self):
+        from tailor.processing_controls import ProcessingControls
+
+        return self.table_panel("processing_controls", ProcessingControls)
+
+    @property
+    def advanced_controls(self):
+        from tailor.advanced_plotting import AdvancedControls
+
+        return self.table_panel("advanced_controls", AdvancedControls)
+
+    def table_panel(self, name, factory):
+        existing = getattr(self, "_" + name, None)
+        if existing is not None:
+            return existing
+        placeholder = self._table_panel_placeholders.pop(name)
+        tabs = self.property_tabs
+        index = tabs.indexOf(placeholder)
+        title = tabs.tabText(index)
+        selected = tabs.currentWidget() is placeholder
+        panel = factory(self, lazy=sys.platform == 'win32')
+        setattr(self, "_" + name, panel)
+        with QtCore.QSignalBlocker(tabs):
+            tabs.removeTab(index)
+            tabs.insertTab(index, panel, title)
+            if hasattr(panel, "install_category_picker"):
+                panel.install_category_picker(tabs, index)
+            if selected:
+                tabs.setCurrentWidget(panel)
+        placeholder.deleteLater()
+        return panel
+
+    def load_current_table_panel(self, index):
+        current = self.property_tabs.widget(index)
+        for name, placeholder in tuple(self._table_panel_placeholders.items()):
+            if current is placeholder:
+                getattr(self, name)
+                break
+
     def setup_operation_panel(self):
         # One compact operation area; row/column context menus follow spreadsheet conventions.
         for button in self.ui.groupBox.findChildren(QtWidgets.QPushButton):
@@ -213,8 +243,8 @@ class DataSheet(QtWidgets.QWidget):
         self.ui.groupBox.setTitle("数据与绘图")
         self.ui.groupBox.setMaximumWidth(440)
         for title, callback in (
-            ("撤销 ⌘Z", self.model.undo),
-            ("重做 ⇧⌘Z", self.model.redo),
+            (f"撤销 {shortcut('Undo')}", self.model.undo),
+            (f"重做 {shortcut('Redo')}", self.model.redo),
             ("导入数据…", self.main_window.import_csv),
             ("导出表格 CSV…", self.main_window.export_csv),
             ("在末尾添加行…", self.add_rows_dialog),
@@ -247,7 +277,7 @@ class DataSheet(QtWidgets.QWidget):
         self.jump.editingFinished.connect(lambda: self.go_to_row(self.jump.value() - 1))
         layout.addWidget(self.jump)
         hint = QtWidgets.QLabel(
-            "双击或直接输入编辑 · Tab 横移\n右键行号/列名：插入、删除\n⌘C / ⌘V：复制、粘贴",
+            f"双击或直接输入编辑 · Tab 横移\n右键行号/列名：插入、删除\n{shortcut('Copy')} / {shortcut('Paste')}：复制、粘贴",
             self,
         )
         layout.addWidget(hint)
@@ -266,9 +296,7 @@ class DataSheet(QtWidgets.QWidget):
         self._edit_revision += 1
 
     def clipboard_busy(self):
-        return self._clipboard_job is not None and (
-            self._clipboard_pending or self._clipboard_job.isRunning()
-        )
+        return self._clipboard_job is not None
 
     def update_history_buttons(self):
         self.undo_button.setEnabled(self.model.can_undo)
@@ -297,6 +325,62 @@ class DataSheet(QtWidgets.QWidget):
 
         fit_selected_columns(self)
 
+    def set_header_selection(self, kind):
+        self._header_selection = kind
+
+    def cell_menu(self, point):
+        view = self.ui.data_view
+        index = view.indexAt(point)
+        if index.isValid() and not self.selection.isSelected(index):
+            self.set_header_selection(None)
+            view.setCurrentIndex(index)
+        menu = self.table_context_menu()
+        menu.exec(view.viewport().mapToGlobal(point))
+        menu.deleteLater()
+
+    def table_context_menu(self):
+        from tailor.exclusions import set_cells, table_cells
+        from tailor.ui_theme import action_icon
+
+        menu = QtWidgets.QMenu(self)
+        menu.addAction("排除选中数据", lambda: set_cells(self.model, table_cells(self), True))
+        menu.addAction("恢复选中数据", lambda: set_cells(self.model, table_cells(self), False))
+        menu.addSeparator()
+        trash = action_icon("delete", self, "#d34b48")
+        eye = action_icon("hide", self, "#8655b2")
+        show = action_icon("show", self, "#8655b2")
+        menu.addAction(trash, "删除行", lambda: self.remove_selected_row(any_cells=True))
+        menu.addAction(eye, "隐藏行", lambda: self.hide_selected_rows(any_cells=True))
+        restore_rows = QtWidgets.QMenu("取消隐藏行", menu)
+        restore_rows.setIcon(show)
+        menu.addMenu(restore_rows)
+        self.fill_hidden_rows_menu(restore_rows)
+        columns = self.column_preferences
+        menu.addAction(trash, "删除列", columns.delete_columns)
+        menu.addAction(eye, "隐藏列", columns.hide_columns)
+        restore_columns = QtWidgets.QMenu("取消隐藏列", menu)
+        restore_columns.setIcon(show)
+        menu.addMenu(restore_columns)
+        columns.fill_hidden_columns_menu(restore_columns)
+        selected = self.selection.hasSelection()
+        for action in menu.actions():
+            if action.menu() is not None:
+                action.setEnabled(bool(action.menu().actions()))
+            elif not action.isSeparator():
+                action.setEnabled(selected)
+        menu.addSeparator()
+        insert_rows = QtWidgets.QMenu("插入行", menu)
+        menu.addMenu(insert_rows)
+        spans = sorted(self.selected_row_spans(any_cells=True)) if not self.selected_full_columns() else []
+        current = self.ui.data_view.currentIndex()
+        first = spans[0][0] if spans else max(0, current.row() + self.page_model.offset)
+        last = max(start + count for start, count in spans) if spans else min(first + 1, self.model.rowCount())
+        insert_rows.addAction("上方…").triggered.connect(lambda: self.insert_rows_at(first))
+        insert_rows.addAction("下方…").triggered.connect(lambda: self.insert_rows_at(last))
+        columns.add_context_menu(menu)
+        menu._column_submenus.extend((restore_rows, restore_columns, insert_rows))
+        return menu
+
     def header_menu(self, header, kind, point):
         section = header.logicalIndexAt(point)
         if section < 0:
@@ -304,66 +388,25 @@ class DataSheet(QtWidgets.QWidget):
         if kind == "column" and section not in self.selected_full_columns():
             self.ui.data_view.selectColumn(section)
         elif kind == "row" and not any(
-            block.top() <= section <= block.bottom()
-            and block.left() == 0
-            and block.right() == self.model.columnCount() - 1
-            for block in self.selection.selection()
+            first <= section < first + count for first, count in self.selected_row_spans()
         ):
             self.ui.data_view.selectRow(section)
-        menu = QtWidgets.QMenu(self)
-        from tailor.exclusions import set_cells, table_cells
-
-        menu.addAction(
-            "排除选中数据", lambda: set_cells(self.model, table_cells(self), True)
-        )
-        menu.addAction(
-            "恢复选中数据", lambda: set_cells(self.model, table_cells(self), False)
-        )
-        menu.addSeparator()
-        if kind == "column":
-            self.column_preferences.add_context_menu(menu)
-            menu.exec(header.mapToGlobal(point))
-            menu.deleteLater()
-            return
-        properties = None
-        fit_columns = None
-        if kind == "column":
-            fit_columns = menu.addAction("拟合选中列…")
-            properties = menu.addAction("列属性…（变量名、单位、名称、角色）")
+        self.set_header_selection(kind)
+        menu = self.table_context_menu()
+        if kind == "row":
             menu.addSeparator()
-        sequence = menu.addAction("生成行号到新列")
-        arithmetic = menu.addAction("生成等差序列到新列…")
-        menu.addSeparator()
-        insert = menu.addAction("在上方插入行…" if kind == "row" else "在左侧插入列…")
-        delete = menu.addAction("删除选中行" if kind == "row" else "删除选中列")
-        action = menu.exec(header.mapToGlobal(point))
-        position = section + (self.page_model.offset if kind == "row" else 0)
-        if fit_columns is not None and action == fit_columns:
-            self.fit_selected_columns()
-        elif action == sequence:
-            self.model.append_column(
+            menu.addAction("生成行号到新列", lambda: self.model.append_column(
                 np.arange(1, self.model.rowCount() + 1, dtype=float),
-                name="Row",
-                source="生成行号",
-            )
-        elif action == arithmetic:
-            self.generate_sequence()
-        elif properties is not None and action == properties:
-            self.edit_column_properties(section)
-        elif action == insert:
-            count, ok = QtWidgets.QInputDialog.getInt(
-                self, "插入", "数量：", 1, 1, 1000000 if kind == "row" else 1000
-            )
-            if ok:
-                if kind == "row":
-                    self.model.insertRows(position, count)
-                else:
-                    self.model.insertColumns(position, count)
-        elif action == delete:
-            if kind == "row":
-                self.remove_selected_row()
-            else:
-                self.main_window.remove_selected_columns()
+                name="Row", source="生成行号"
+            ))
+            menu.addAction("生成等差序列到新列…", self.generate_sequence)
+        menu.exec(header.mapToGlobal(point))
+        menu.deleteLater()
+
+    def insert_rows_at(self, row):
+        count, accepted = QtWidgets.QInputDialog.getInt(self, "插入", "数量：", 1, 1, 1000000)
+        if accepted:
+            self.model.insertRows(row, count)
 
     def generate_sequence(self):
         dialog = SequenceDialog(self.model.rowCount(), self)
@@ -418,6 +461,7 @@ class DataSheet(QtWidgets.QWidget):
 
     def setup_keyboard_shortcuts(self):
         self.ui.data_view.installEventFilter(self)
+        self.ui.data_view.viewport().installEventFilter(self)
         cut = QtGui.QShortcut(QtGui.QKeySequence(QtGui.QKeySequence.Cut), self)
         cut.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
         cut.activated.connect(self.cut_selected_cells)
@@ -446,6 +490,10 @@ class DataSheet(QtWidgets.QWidget):
             shortcut.activated.connect(self.clear_selected_cells)
 
     def eventFilter(self, watched, event):
+        if (watched is self.ui.data_view.viewport()
+                and event.type() == QtCore.QEvent.MouseButtonPress
+                and event.button() == QtCore.Qt.LeftButton):
+            self.set_header_selection(None)
         if (
             watched is self.ui.data_view
             and event.type() == QtCore.QEvent.KeyPress
@@ -464,8 +512,16 @@ class DataSheet(QtWidgets.QWidget):
         if not index.isValid():
             return
         row, col = index.row(), index.column()
+        view = self.ui.data_view
         direction = -1 if backwards else 1
-        if key in (QtCore.Qt.Key_Tab, QtCore.Qt.Key_Backtab):
+        if key in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right):
+            neighbor = view.adjacent_column(col, -1 if key == QtCore.Qt.Key_Left else 1)
+            if neighbor >= 0:
+                col = neighbor
+        elif key in (QtCore.Qt.Key_Up, QtCore.Qt.Key_Down):
+            step = -1 if key == QtCore.Qt.Key_Up else 1
+            row = max(0, min(self.model.rowCount() - 1, row + step))
+        elif key in (QtCore.Qt.Key_Tab, QtCore.Qt.Key_Backtab):
             col += direction
             if col >= self.model.columnCount():
                 col, row = 0, row + 1
@@ -480,8 +536,11 @@ class DataSheet(QtWidgets.QWidget):
             self.model.rowCount()
         ):
             return
-        self.go_to_row(row)
-        self.ui.data_view.setCurrentIndex(self.page_model.index(row, col))
+        # Row lookup targets column A. Cell navigation must keep the destination
+        # column in the same view and let Qt reveal only the destination cell.
+        view.setCurrentIndex(self.page_model.index(row, col))
+        view.setFocus()
+        self.jump.setValue(row + 1)
 
     def setup_data_model(self):
         """Set up the data model with some initial data."""
@@ -496,7 +555,7 @@ class DataSheet(QtWidgets.QWidget):
             self.main_window.get_plots_which_use_columns(self, labels)
         )
         self.model.insertColumns(0, 2)
-        self.model.insertRows(0, 5)
+        self.model.insertRows(0, 20)
         self.model.renameColumn(0, "x")
         self.model.renameColumn(1, "y")
         self.model.set_column_metadata(0, role="X")
@@ -512,7 +571,7 @@ class DataSheet(QtWidgets.QWidget):
         from tailor.metadata_header import MetadataHeader
 
         self.ui.data_view.setHorizontalHeader(MetadataHeader(self))
-        self.ui.data_view.setVerticalHeader(FastHeader(QtCore.Qt.Vertical, self))
+        self.ui.data_view.setVerticalHeader(RowHeader(self))
         self.ui.data_view.setModel(self.page_model)
         self.ui.data_view.setDragDropMode(QtWidgets.QTableView.NoDragDrop)
 
@@ -525,18 +584,31 @@ class DataSheet(QtWidgets.QWidget):
         self.ui.data_view.verticalHeader().setHighlightSections(False)
 
     def add_column(self):
-        """Add column to data model and select it."""
-        col_index = self.model.columnCount()
-        self.model.insertColumn(col_index)
-        self.ui.data_view.selectColumn(col_index)
-        self.ui.name_edit.selectAll()
-        self.ui.name_edit.setFocus()
+        """Append a column and bring it into view."""
+        self.insert_column(self.model.columnCount())
+
+    def insert_column(self, column):
+        vertical = self.ui.data_view.verticalScrollBar().value()
+        if self.model.insertColumn(column):
+            self.show_added_column(column, vertical)
 
     def add_calculated_column(self):
         """Add a calculated column to data model and select it."""
         col_index = self.model.columnCount()
-        self.model.insertCalculatedColumn(col_index)
-        self.ui.data_view.selectColumn(col_index)
+        vertical=self.ui.data_view.verticalScrollBar().value()
+        if self.model.insertCalculatedColumn(col_index):self.show_added_column(col_index,vertical)
+
+    def show_added_column(self,col_index,vertical):
+        view=self.ui.data_view
+        selection=view.selectionModel()
+        if self.page_model.rowCount():
+            row=max(0,view.currentIndex().row())
+            selection.setCurrentIndex(self.page_model.index(row,col_index),QtCore.QItemSelectionModel.NoUpdate)
+            selection.select(self.page_model.index(row,col_index),QtCore.QItemSelectionModel.ClearAndSelect|QtCore.QItemSelectionModel.Columns)
+        def reveal():
+            view.reveal_column(col_index)
+            view.verticalScrollBar().setValue(vertical)
+        reveal();QtCore.QTimer.singleShot(0,view,reveal)
         self.ui.name_edit.selectAll()
         self.ui.name_edit.setFocus()
 
@@ -600,18 +672,67 @@ class DataSheet(QtWidgets.QWidget):
                 parent=self, msg="You must select one or more columns."
             )
 
-    def remove_selected_row(self):
-        """Remove selected row(s) from data model."""
-        ranges = list(self.page_model.mapSelectionToSource(self.selection.selection()))
-        spans = [
-            (block.top(), block.height())
-            for block in ranges
-            if block.left() == 0 and block.right() == self.model.columnCount() - 1
+    def selected_row_spans(self, *, any_cells=False):
+        blocks = self.page_model.mapSelectionToSource(self.selection.selection())
+        last = self.model.columnCount() - 1
+        return [
+            (block.top(), block.height()) for block in blocks
+            if any_cells or (block.left() == 0 and block.right() == last)
         ]
+
+    def selects_rows(self):
+        if self._header_selection == "column":
+            return False
+        spans = self.selected_row_spans()
+        return bool(spans) and (
+            self._header_selection == "row" or not self.selected_full_columns()
+        )
+
+    def remove_selected_row(self, *, any_cells=False, cell=None):
+        if cell is not None and cell.isValid() and not self.selection.isSelected(cell):
+            spans = [(self.page_model.mapToSource(cell).row(), 1)]
+        else:
+            spans = self.selected_row_spans(any_cells=any_cells or cell is not None)
         if spans:
             self.model.remove_spans(spans)
-        else:
-            self.main_window.statusBar().showMessage("请先选中要删除的整行。")
+
+    def hide_selected_rows(self, *, any_cells=False):
+        self.model.set_rows_hidden(self.selected_row_spans(any_cells=any_cells), True)
+
+    def sync_hidden_rows(self, *args, force=False):
+        view = self.ui.data_view
+        rows = self.model.data_model._hidden_rows | self._filtered_rows
+        changed = self._applied_hidden_rows | rows if force else self._applied_hidden_rows ^ rows
+        if not changed:
+            return
+        limit = self.model.rowCount()
+        updates = view.updatesEnabled()
+        view.setUpdatesEnabled(False)
+        try:
+            for row in changed:
+                if row < limit:
+                    view.setRowHidden(int(row), row in rows)
+        finally:
+            view.setUpdatesEnabled(updates)
+        self._applied_hidden_rows = rows.copy()
+
+    def hidden_row_items(self):
+        from itertools import groupby
+
+        rows = self.model.data_model._hidden_rows
+        if not rows:
+            return
+        for _, group in groupby(enumerate(sorted(rows)), key=lambda pair: pair[1] - pair[0]):
+            first = next(group)[1]
+            last = max((row for _, row in group), default=first)
+            title = f"第 {first + 1} 行" if first == last else f"第 {first + 1}–{last + 1} 行"
+            span = (first, last - first + 1)
+            yield title, lambda span=span: self.model.set_rows_hidden([span], False)
+        yield "全部取消隐藏行", lambda: self.model.set_rows_hidden([(0, self.model.rowCount())], False)
+
+    def fill_hidden_rows_menu(self, menu):
+        for title, callback in self.hidden_row_items():
+            menu.addAction(title, callback)
 
     def rename_selected_column(self, name):
         """Rename a column.
@@ -803,6 +924,48 @@ class DataSheet(QtWidgets.QWidget):
             QtWidgets.QTableView.MoveDown, QtCore.Qt.NoModifier
         )
 
+    def fill_selection(self, direction):
+        from tailor.worksheet_blocks import fill_rectangle
+
+        blocks = self.page_model.mapSelectionToSource(self.selection.selection())
+        if len(blocks) != 1:
+            self.model.editRejected.emit("请选择一个连续区域进行填充。")
+            return
+        block = blocks[0]
+        top, left, bottom, right = block.top(), block.left(), block.bottom(), block.right()
+        if direction == "sequence":
+            if block.width() == 1 and block.height() >= 2:
+                values = self.model.data_model._data.iloc[top:top+2, left]
+                seed_end = top+1 if values.notna().all() else top
+                if seed_end < bottom:
+                    fill_rectangle(self.model, (top, left, seed_end, left),
+                                   (seed_end+1, left, bottom, right), sequential=True)
+                return
+            if block.height() == 1 and block.width() >= 2:
+                values = self.model.data_model._data.iloc[top, left:left+2]
+                seed_end = left+1 if values.notna().all() else left
+                if seed_end < right:
+                    fill_rectangle(self.model, (top, left, top, seed_end),
+                                   (top, seed_end+1, bottom, right), sequential=True)
+                return
+            self.model.editRejected.emit("请选择包含序列起点的单行或单列。")
+        elif direction == "down" and bottom > top:
+            fill_rectangle(self.model, (top, left, top, right), (top+1, left, bottom, right))
+        elif direction == "right" and right > left:
+            fill_rectangle(self.model, (top, left, bottom, left), (top, left+1, bottom, right))
+
+    def fill_by_handle(self, selection, target):
+        from tailor.worksheet_blocks import fill_destination, fill_rectangle
+
+        source = selection.top(), selection.left(), selection.bottom(), selection.right()
+        destination = fill_destination(source, target.row(), target.column())
+        if destination and fill_rectangle(self.model, source, destination, detect=True):
+            top, left, bottom, right = source
+            first_row, first_col, last_row, last_col = destination
+            first = self.page_model.index(min(first_row, top), min(first_col, left))
+            last = self.page_model.index(max(last_row, bottom), max(last_col, right))
+            self.selection.select(QtCore.QItemSelection(first, last), QtCore.QItemSelectionModel.ClearAndSelect)
+
     def cut_selected_cells(self):
         if self.selection.selection().isEmpty():
             return
@@ -818,48 +981,59 @@ class DataSheet(QtWidgets.QWidget):
             return
         selected = self.page_model.mapSelectionToSource(self.selection.selection())
         data = self.model.dataFromSelection(selected)
-        if data.size >= 50000:
-            if self._clipboard_job is not None:
-                self._clipboard_job.deleteLater()
-            revision = self._edit_revision
-            self._paste_cancelled = False
-            self._paste_progress = QtWidgets.QProgressDialog(
-                "正在准备复制数据…", "取消", 0, 0, self
-            )
-            self._paste_progress.setWindowModality(QtCore.Qt.NonModal)
-            self._paste_progress.setMinimumDuration(0)
-            self._paste_progress.canceled.connect(
-                lambda: setattr(self, "_paste_cancelled", True)
-            )
-            self._clipboard_job = ClipboardWriter(data, self)
-            self._clipboard_job.loaded.connect(
-                lambda text: self.finish_copy(text, cut, revision, selected)
-            )
-            self._clipboard_job.failed.connect(self.paste_failed)
-            self._clipboard_pending = True
-            self._clipboard_job.start()
-            return
-        self.clipboard.setText(self.array_to_text(data))
-        if cut:
-            self.model.clearData(selected)
+        from tailor.worksheet_blocks import copied_formulas
 
-    def finish_copy(self, text, cut, revision, selection):
-        self._clipboard_pending = False
-        self._paste_progress.reset()
-        if self._paste_cancelled:
+        records = copied_formulas(self.model, selected)
+        if data.size >= 50000:
+            revision = self._edit_revision
+            self.start_clipboard_job(
+                ClipboardWriter(data, self), "正在准备复制数据…",
+                lambda text: self.finish_copy(text, cut, revision, selected, records, data.shape),
+            )
             return
-        self.clipboard.setText(text)
+        self.finish_copy(self.array_to_text(data), cut, self._edit_revision, selected, records, data.shape)
+
+    def write_cell_clipboard(self, text, records, shape, moved=False):
+        self._worksheet_clipboard = None
+        if not records:
+            self.clipboard.setText(text)
+            return
+        from uuid import uuid4
+        from tailor.worksheet_blocks import FORMULA_MIME
+
+        token = uuid4().hex.encode("ascii")
+        self._worksheet_clipboard = (token, records, shape, moved)
+        mime = QtCore.QMimeData()
+        mime.setText(text)
+        mime.setData(FORMULA_MIME, token)
+        self.clipboard.setMimeData(mime)
+
+    def finish_copy(self, text, cut, revision, selection, records=(), shape=None):
+        moved = False
         if cut:
             if revision == self._edit_revision:
-                self.model.clearData(selection)
+                moved = self.model.clearData(selection)
             else:
                 self.main_window.statusBar().showMessage(
                     "已复制；表格已改变，因此未执行剪切清空。"
                 )
+        self.write_cell_clipboard(text, records, shape, moved)
 
-    def paste_cells(self):
+    def paste_cells(self, *, values_only=False, transpose=False):
         """Paste cells from clipboard."""
 
+        mime = self.clipboard.mimeData()
+        if mime is None:
+            return
+        paths = [url.toLocalFile() for url in mime.urls() if url.isLocalFile()]
+        if paths and not (values_only or transpose):
+            from pathlib import Path
+
+            supported = {".csv", ".tsv", ".txt", ".xlsx", ".xls"}
+            files = [path for path in paths if Path(path).suffix.lower() in supported]
+            if files and hasattr(self.main_window, "queue_csv_paths"):
+                self.main_window.queue_csv_paths(files)
+                return
         selection = self.selection.selection()
         current = self.ui.data_view.currentIndex()
         row = (
@@ -867,7 +1041,22 @@ class DataSheet(QtWidgets.QWidget):
             + self.page_model.offset
         )
         col = min((r.left() for r in selection), default=max(0, current.column()))
-        text = self.clipboard.text()
+        text = mime.text()
+        records = []
+        copied_shape = None
+        if self._worksheet_clipboard is not None:
+            from tailor.worksheet_blocks import FORMULA_MIME
+
+            token, copied, shape, moved = self._worksheet_clipboard
+            if bytes(mime.data(FORMULA_MIME)) == token:
+                copied_shape = shape[::-1] if transpose else shape
+                if not values_only:
+                    records = ([(c, r, sr, sc, record) for r, c, sr, sc, record in copied]
+                               if transpose else copied)
+                    if moved:
+                        # Moving keeps the reference addresses. Copying shifts
+                        # the relative addresses by the source-to-target offset.
+                        records = [(r, c, row+r, col+c, record) for r, c, _, _, record in records]
         formats = tuple(
             self.model.column_metadata(c).get("format", "numeric")
             for c in range(col, self.model.columnCount())
@@ -876,50 +1065,63 @@ class DataSheet(QtWidgets.QWidget):
             self.main_window.statusBar().showMessage("正在解析上一次粘贴，请等待完成。")
             return
         if len(text) >= 100000:
-            if self._clipboard_job is not None:
-                self._clipboard_job.deleteLater()
             revision = self._edit_revision
-            self._paste_cancelled = False
-            self._paste_progress = QtWidgets.QProgressDialog(
-                "正在解析粘贴数据…", "取消", 0, 0, self
+            self.start_clipboard_job(
+                ClipboardReader(text, self, formats, transpose=transpose), "正在解析粘贴数据…",
+                lambda values: self.finish_paste(row, col, revision, values, records, copied_shape),
             )
-            self._paste_progress.setWindowModality(QtCore.Qt.NonModal)
-            self._paste_progress.setMinimumDuration(0)
-            self._paste_progress.canceled.connect(
-                lambda: setattr(self, "_paste_cancelled", True)
-            )
-            self._clipboard_job = ClipboardReader(text, self, formats)
-            self._clipboard_job.loaded.connect(
-                lambda values: self.finish_paste(row, col, revision, values)
-            )
-            self._clipboard_job.failed.connect(self.paste_failed)
-            self._clipboard_pending = True
-            self._clipboard_job.start()
             return
-        values = self.text_to_array(text, formats)
-        self.apply_paste(row, col, values)
-
-    def paste_failed(self, message):
-        self._clipboard_pending = False
-        self._paste_progress.reset()
-        self.main_window.statusBar().showMessage(f"粘贴失败，原表保留：{message}")
-
-    def finish_paste(self, row, col, revision, values):
-        self._clipboard_pending = False
-        self._paste_progress.reset()
-        if self._paste_cancelled:
+        values = self.text_to_array(text, formats, transpose=transpose)
+        if values is None and text.strip():
             return
+        self.apply_paste(row, col, values, records, copied_shape)
+
+    def start_clipboard_job(self, job, message, callback):
+        self._clipboard_job = job
+        self._clipboard_callback = callback
+        self._paste_cancelled = False
+        self._paste_progress = QtWidgets.QProgressDialog(message, "取消", 0, 0, self)
+        self._paste_progress.setWindowModality(QtCore.Qt.NonModal)
+        self._paste_progress.setMinimumDuration(0)
+        self._paste_progress.canceled.connect(lambda: setattr(self, "_paste_cancelled", True))
+        job.finished.connect(self.finish_clipboard_job)
+        job.start()
+
+    @QtCore.Slot()
+    def finish_clipboard_job(self):
+        job, callback = self._clipboard_job, self._clipboard_callback
+        self._clipboard_job = self._clipboard_callback = None
+        self._paste_progress.reset()
+        self._paste_progress.deleteLater()
+        if not self._paste_cancelled:
+            if job.error is not None:
+                self.main_window.statusBar().showMessage(f"剪贴板操作失败，原表保留：{job.error}")
+            else:
+                try:
+                    callback(job.result)
+                except (ValueError, TypeError, OverflowError, MemoryError) as error:
+                    self.main_window.statusBar().showMessage(f"剪贴板操作失败：{error}")
+        job.deleteLater()
+
+    def finish_paste(self, row, col, revision, values, records=(), copied_shape=None):
         if self._edit_revision != revision:
             self.main_window.statusBar().showMessage(
                 "粘贴解析期间表格已改变，已丢弃过期结果，请重新粘贴。"
             )
             return
-        self.apply_paste(row, col, values)
+        self.apply_paste(row, col, values, records, copied_shape)
 
-    def apply_paste(self, row, col, values):
+    def apply_paste(self, row, col, values, records=(), copied_shape=None):
+        if copied_shape is not None and (values is None or values.shape != copied_shape):
+            if values is not None and any(a > b for a, b in zip(values.shape, copied_shape)):
+                return
+            padded = np.full(copied_shape, np.nan, dtype=values.dtype if values is not None else float)
+            if values is not None:
+                padded[:values.shape[0], :values.shape[1]] = values
+            values = padded
         if values is None:
             return
-        if not self.model.setDataFromArray(self.model.createIndex(row, col), values):
+        if not self.model.write_worksheet_block(self.model.createIndex(row, col), values, records, "粘贴单元格"):
             return
         self.page_model.show_row(row)
         first = self.page_model.mapFromSource(self.model.index(row, col))
@@ -933,25 +1135,9 @@ class DataSheet(QtWidgets.QWidget):
         )
 
     def array_to_text(self, data: np.ndarray) -> str:
-        # create tab separated values from data, NaN -> empty string, e.g.
-        # 1 2 3
-        # 2   4
-        # 5 5 6
-        return "\n".join(
-            [
-                "\t".join(
-                    [
-                        __import__(
-                            "tailor.clipboard_worker", fromlist=["cell_text"]
-                        ).cell_text(v)
-                        for v in row
-                    ]
-                )
-                for row in data
-            ]
-        )
+        return "\n".join(row_text(row) for row in data)
 
-    def text_to_array(self, text: str, formats=()) -> np.ndarray | None:
+    def text_to_array(self, text: str, formats=(), *, transpose=False) -> np.ndarray | None:
         """Convert tab-separated values to an array.
 
         Args:
@@ -961,7 +1147,7 @@ class DataSheet(QtWidgets.QWidget):
             np.ndarray: the data as a NumPy array
         """
         try:
-            result = parse_matrix(text, formats)
+            result = parse_matrix(text, formats, transpose=transpose)
         except ValueError as exc:
             self.main_window.ui.statusbar.showMessage(
                 f"粘贴失败：{exc}", timeout=MSG_TIMEOUT

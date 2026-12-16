@@ -1,4 +1,24 @@
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def decode_project(jsondata: str) -> "Project":
+    """Parse a project without importing the GUI and fitting engine."""
+    import json
+
+    from packaging.version import Version
+    from tailor.single_sheet import migrate_project
+
+    data = migrate_project(json.loads(jsondata))
+    if data.get("schema_version", 1) not in range(1, 11):
+        raise ValueError("Unsupported CurvePlot project schema version")
+    if data["application"] != "tailor":
+        raise ValueError("Unrecognized project application")
+    file_version = Version(data["version"])
+    if Version(file_version.base_version) < Version("2.0"):
+        from tailor.legacy_project_files import load_legacy_project
+
+        return load_legacy_project(data)
+    return Project.model_validate(data)
 
 
 class Sheet(BaseModel):
@@ -13,6 +33,17 @@ class Sheet(BaseModel):
     calculated_column_expression: dict[str, str]
     column_metadata: dict[str, dict[str, str]] = Field(default_factory=dict)
     excluded: dict[str, list[int]] = Field(default_factory=dict)
+    cell_formulas: dict[str, dict] = Field(default_factory=dict)
+
+    @field_validator('cell_formulas')
+    @classmethod
+    def validate_cell_formulas(cls, value):
+        from tailor.cell_formulas import validate_record
+        for identity,record in value.items():
+            column,row=identity.rsplit(':',1)
+            if not column or not row.isdigit():raise ValueError('无效的单元格公式位置。')
+            validate_record(record)
+        return value
 
 
 class Parameter(BaseModel):
@@ -23,6 +54,7 @@ class Parameter(BaseModel):
     min: float
     max: float
     vary: bool
+    manual: bool = False
 
 
 class Plot(BaseModel):

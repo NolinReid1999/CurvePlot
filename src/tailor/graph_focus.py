@@ -266,6 +266,7 @@ class InsetWidget:
 def create_inset_document(extras):
     import copy
 
+    from tailor.element_actions import apply_inset_curve_visibility
     from tailor.plot_tab import PlotTab
     from tailor.text_style_controls import apply_text_styles
 
@@ -294,7 +295,6 @@ def create_inset_document(extras):
         for source, info in parent.model._plots.items():
             doc.add_plot(source)
             doc.model._plots[source] = replace(info, style=copy.deepcopy(info.style))
-        doc.draw_plot()
     else:
         doc = PlotTab(
             owner, parent.name + " - 放大图", owner._plot_num,
@@ -328,8 +328,9 @@ def create_inset_document(extras):
         sync_fit()
     doc.model.x_label, doc.model.y_label = parent.model.x_label, parent.model.y_label
     cfg = extras.cfg["inset"]
-    state = copy.deepcopy(cfg.get("graph_settings", parent.presentation.to_dict()))
-    if not cfg.get("graph_settings"):
+    saved = cfg.get('graph_settings')
+    state = copy.deepcopy(saved) if saved else parent.presentation.to_dict()
+    if not saved:
         from tailor.text_style_controls import font_spec
 
         state['margins'] = {side: 0 for side in ('left', 'right', 'top', 'bottom')}
@@ -339,13 +340,24 @@ def create_inset_document(extras):
             spec = font_spec(parent.curve_style, key)
             spec['size'] = max(6, spec['size'] - 3)
             doc.curve_style.text_styles[key] = spec
-    state["extra_settings"] = {}
+        state['legend']['visible'] = False
+    # Restore local hide/restore state without instantiating a nested inset,
+    # advanced chart, or any other controller from the parent graph.
+    local = state.get('extra_settings', {}) if saved else {}
+    state['extra_settings'] = {
+        key: local[key] for key in ('hidden_axis_titles', 'hidden_factors', 'inset_curve_visibility')
+        if key in local
+    }
     state["trend_sources"] = []
     doc.presentation.load(state)
-    doc.presentation.legend["visible"] = False
+    if doc.presentation.multi:
+        apply_inset_curve_visibility(doc)
     doc.refresh_ui()
     item = doc.ui.plot_widget.getPlotItem()
     scene = item.scene()
+    if doc.presentation.multi:
+        for box in (doc.presentation.top_box, doc.presentation.right_box, doc.presentation.top_right_box):
+            box.setParentItem(item)
     scene.removeItem(item)
     parent.ui.plot_widget.scene().addItem(item)
     # Selection frames use scene coordinates and stay in the containing scene.
@@ -368,8 +380,10 @@ def create_inset_document(extras):
     def inspector_ready():
         # Use the same staged native inspector as ordinary Draw; only the
         # containing viewport changes. No source data or second renderer exists.
+        if 'annotations' in cfg:
+            doc.annotations.load(cfg['annotations'])
         for i in range(doc.property_tabs.count()):
-            if doc.property_tabs.tabText(i) in {"拟合", "处理", "高级", "导出"}:
+            if doc.property_tabs.tabText(i) in {"拟合", "计算", "处理", "高级", "导出"}:
                 doc.property_tabs.setTabEnabled(i, False)
         doc.point_inspector.enabled.setChecked(False)
         doc.range_controls.crop_button.setEnabled(False)
@@ -417,6 +431,8 @@ def create_inset_document(extras):
         from tailor.curve_style import CurveStyle
 
         doc.curve_style = CurveStyle(**cfg["curve_style"])
+    if not doc.presentation.multi:
+        apply_inset_curve_visibility(doc)
     doc.model.x_label = cfg.get("x_label", doc.model.x_label)
     doc.model.y_label = cfg.get("y_label", doc.model.y_label)
     apply_text_styles(doc)
@@ -428,38 +444,39 @@ def create_inset_document(extras):
 
         def draw(*args, **kwargs):
             result = original_draw(*args, **kwargs)
+            extras.apply_inset_range()
             persist()
             return result
 
         doc.draw_plot = draw
 
-    def sync_range(*args):
+    def sync_range(horizontal, vertical, limits=None):
         if getattr(extras, "_setting_range", False) or not hasattr(extras, "range_roi"):
             return
         from tailor.graph_presentation import display, physical
 
         _, xkey, ykey = extras.inset_source()
-        xr, yr = [
-            display(
-                physical(values, doc.presentation.axes[source]),
-                parent.presentation.axes[target],
-            )
-            for values, source, target in zip(
-                item.vb.viewRange(), ("x", "y"), (xkey, ykey)
-            )
-        ]
-        if not all(__import__("numpy").isfinite(v).all() for v in (xr, yr)):
+        bounds = list(extras.cfg["inset"]["range"])
+        for dimension, (axis, target) in enumerate(zip((horizontal, vertical), (xkey, ykey))):
+            if axis is None:
+                continue
+            if limits is None:
+                box, index = extras.inset_axis(doc, axis)
+                values = physical(box.viewRange()[index], doc.presentation.axes[axis])
+            else:
+                values = limits[axis if doc.presentation.multi else ("x", "y")[dimension]]
+            if not doc.presentation.multi:
+                axis = target
+            parent_values = display(values, parent.presentation.axes[axis])
+            bounds[dimension], bounds[dimension + 2] = extras.map_parent_axis(parent_values, axis, target)
+        if not __import__("numpy").isfinite(bounds).all():
             return
-        with QtCore.QSignalBlocker(extras.range_roi):
-            extras.range_roi.setPos([xr[0], yr[0]])
-            extras.range_roi.setSize([xr[1] - xr[0], yr[1] - yr[0]])
-        extras.cfg["inset"]["range"] = [xr[0], yr[0], xr[1], yr[1]]
-        if hasattr(extras, "lines"):
-            extras.update_lines()
+        extras.set_inset_region(bounds)
+        extras.apply_inset_range()
 
     # Layout, font and axis-visibility updates also emit sigRangeChanged.
     # Only an intentional range edit may redefine the source ROI.
-    item.vb.sigRangeChangedManually.connect(sync_range)
+    item.vb.sigRangeChangedManually.connect(lambda *_: sync_range("x", "y"))
     extras.sync_inset_range=sync_range
     extras.inset_doc = doc
     extras.inset = item

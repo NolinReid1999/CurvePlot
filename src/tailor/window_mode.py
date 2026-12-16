@@ -143,17 +143,25 @@ class GraphWindow(QtWidgets.QMdiSubWindow):
     def mouseReleaseEvent(self, event):
         if self.drag_offset is not None:
             self.drag_offset = None
-            target = self.control.snap.childAt(
-                self.control.snap.mapFromGlobal(event.globalPosition().toPoint())
+            snap = self.control.snap
+            target = (
+                snap.childAt(snap.mapFromGlobal(event.globalPosition().toPoint()))
+                if snap.isVisible() else None
             )
             slot = target.property("snapSlot") if target is not None else None
             self.control.snap.hide()
             self.control.drag_hint.hide()
-            if slot:
-                self.control.dock(self, slot)
-            self.control.dirty()
-            self.control.record_layout(self._layout_before, "移动图窗与分屏")
-            self._layout_before = None
+            before, self._layout_before = self._layout_before, None
+            if slot == "full":
+                control, doc = self.control, self.doc
+                QtCore.QTimer.singleShot(
+                    0, control, lambda: control.expand_document(doc, before)
+                )
+            else:
+                if slot:
+                    self.control.dock(self, slot)
+                self.control.dirty()
+                self.control.record_layout(before, "移动图窗与分屏")
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -177,9 +185,6 @@ class WindowMode(QtCore.QObject):
         self.area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         self.area.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         self.area.subWindowActivated.connect(self.activate)
-        self.area.viewport().installEventFilter(self)
-        self.area.installEventFilter(self)
-        QtWidgets.QApplication.instance().installEventFilter(self)
         self.dock_host = None
         self.dock_layout = None
         self.rows = []
@@ -188,7 +193,7 @@ class WindowMode(QtCore.QObject):
         self.snap = QtWidgets.QFrame(self.area)
         self.snap.setObjectName("windowSnapMenu")
         layout = QtWidgets.QHBoxLayout(self.snap)
-        for slots in ((("L", "R"),), (("A", "B"), ("C", "D"))):
+        for slots in ((("L", "R"),), (("A", "B"), ("C", "D")), (("full",),)):
             diagram = QtWidgets.QFrame()
             diagram.setFixedSize(112, 66)
             grid = QtWidgets.QGridLayout(diagram)
@@ -212,8 +217,10 @@ class WindowMode(QtCore.QObject):
                             "B": "右上",
                             "C": "左下",
                             "D": "右下",
+                            "full": "全屏显示",
                         }[slot]
                     )
+                    button.setAccessibleName(button.toolTip())
                     grid.addWidget(button, r, c)
             layout.addWidget(diagram)
         self.drag_hint = QtWidgets.QLabel("拖到此处排列窗口", self.area)
@@ -226,7 +233,7 @@ class WindowMode(QtCore.QObject):
         self.snap.hide()
         self.button.setCheckable(True)
         self.button.setToolTip("窗口模式：多图窗口、拖到顶部快速排布")
-        self.button.setAccessibleName("窗口模式")
+        self.button.setAccessibleName("窗口")
         self.button.toggled.connect(self.toggle)
         owner.ui.tabWidget.currentChanged.connect(self.changed)
         owner.ui.tabWidget.tabBar().tabBarClicked.connect(self.clicked)
@@ -256,15 +263,31 @@ class WindowMode(QtCore.QObject):
         if not self.busy:
             self.owner.mark_project_dirty()
 
-    def eventFilter(self, obj, event):
-        if not valid_event(event, 'WindowMode'):
-            return True
-        kind = event.type()
-        if kind not in (
-            QtCore.QEvent.MouseButtonPress,
-            QtCore.QEvent.MouseButtonRelease,
-            QtCore.QEvent.Resize,
-        ):
+    def _cancel_point_selection(self, widget, event):
+        if self.owner.projects.active is not self.owner or not isinstance(widget, QtWidgets.QWidget):
+            return False
+        tab = self.owner.ui.tabWidget.currentWidget()
+        plot = getattr(tab, '_active_document', None) or tab
+        if plot is None or not isValid(plot) or not plot.isVisible() or widget.window() is not plot.window():
+            return False
+        from tailor.point_inspector import point_active
+        if not point_active(plot):
+            return False
+        plot.point_inspector.enabled.setChecked(False)
+        event.accept()
+        return True
+
+    event_types = frozenset((QtCore.QEvent.MouseButtonPress,
+                            QtCore.QEvent.MouseButtonRelease, QtCore.QEvent.Resize, QtCore.QEvent.KeyPress))
+
+    def eventFilter(self, obj, event, kind=None):
+        if kind is None:
+            if not valid_event(event, 'WindowMode'):
+                return True
+            kind = event.type()
+        if kind == QtCore.QEvent.KeyPress and event.key() == QtCore.Qt.Key_Escape:
+            return self._cancel_point_selection(obj, event)
+        if kind not in self.event_types:
             return False
         if kind == QtCore.QEvent.MouseButtonPress and isValid(self.owner.ui.tabWidget) and obj is self.owner.ui.tabWidget.tabBar():
             # A real tab click supersedes an MDI activation queued while the
@@ -278,11 +301,11 @@ class WindowMode(QtCore.QObject):
         if (
             self.enabled
             and resize_target
-            and event.type() == QtCore.QEvent.MouseButtonPress
+            and kind == QtCore.QEvent.MouseButtonPress
         ):
             self._resize_before = self.snapshot()
         if (
-            event.type() == QtCore.QEvent.MouseButtonRelease
+            kind == QtCore.QEvent.MouseButtonRelease
             and getattr(self, "_resize_before", None) is not None
         ):
             before = self._resize_before
@@ -291,7 +314,7 @@ class WindowMode(QtCore.QObject):
                 0, self, lambda: self.record_layout(before, "图窗尺寸与分屏边界")
             )
         if (
-            event.type() == QtCore.QEvent.MouseButtonPress
+            kind == QtCore.QEvent.MouseButtonPress
             and self.enabled
             and isinstance(obj, QtWidgets.QWidget)
         ):
@@ -301,10 +324,10 @@ class WindowMode(QtCore.QObject):
                     self.activate(widget)
                     break
                 widget = widget.parentWidget()
-        if obj is self.area.viewport() and event.type() == QtCore.QEvent.Resize:
+        if obj is self.area.viewport() and kind == QtCore.QEvent.Resize:
             if self.dock_host:
                 self.dock_host.setGeometry(self.area.viewport().rect())
-        if obj is self.area and event.type()==QtCore.QEvent.Resize:
+        if obj is self.area and kind==QtCore.QEvent.Resize:
             self.drag_hint.move(max(0,(self.area.width()-176)//2),5)
             self.snap.move(max(0,(self.area.width()-self.snap.width())//2),10)
         return False
@@ -383,6 +406,14 @@ class WindowMode(QtCore.QObject):
         if self._pending_navigation == (doc, False):
             self.cancel_navigation()
         self.trace('navigation-end')
+
+    def expand_document(self, doc, before):
+        tabs = self.owner.ui.tabWidget
+        if not self.enabled or not isValid(doc) or tabs.indexOf(doc) < 0:
+            return
+        self.toggle(False)
+        tabs.setCurrentWidget(doc)
+        self.record_layout(before, "全屏显示图形")
 
     def toggle(self, checked):
         if self.busy:

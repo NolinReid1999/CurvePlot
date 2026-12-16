@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from PySide6 import QtCore, QtWidgets
 
+from tailor.axis_display import axis_display
 from tailor.graph_controls import combo, row
 from tailor.position_controls import PositionControls
 
@@ -24,6 +25,12 @@ class ObjectPosition(QtWidgets.QWidget):
         self.controls = PositionControls(SimpleNamespace(plot=plot), font=False)
         self.controls.explicit_target = None
         layout.addWidget(self.controls)
+        self.reference_coords = [QtWidgets.QLineEdit(), QtWidgets.QLineEdit()]
+        self.reference_row = row("X", self.reference_coords[0], "Y", self.reference_coords[1])
+        self.reference_row.hide()
+        layout.addWidget(self.reference_row)
+        for field in self.reference_coords:
+            field.editingFinished.connect(self.set_reference_position)
         self.objects.activated.connect(self.choose)
         self.origin.activated.connect(self.change_origin)
         plot.annotations.changed.connect(self.sync)
@@ -48,16 +55,22 @@ class ObjectPosition(QtWidgets.QWidget):
             if collection:
                 for i,record in enumerate(collection.records):
                     if record.get('enabled'):entries.append((f'局部放大{i+1}',('inset',record['id'])))
+            measurement = getattr(self.plot, "measurements", None)
+            if measurement:
+                for kind in ("point", "line"):
+                    entries.extend((measurement.caption(kind, rec), ("measurement", (kind, rec["id"])))
+                                   for rec in measurement.records(kind) if rec["visible"])
             if self.plot.presentation.legend.get('visible',True):entries.append(('整个图例',('legend',None)))
             for key,label in [('x','下X轴标题'),('y','左Y轴标题'),('top','上X轴标题'),('right','右Y轴标题')]:
                 cfg=self.plot.presentation.axes[key]
-                if cfg.get('visible',False) and cfg.get('title_visible',False):entries.append((label,('axis',key)))
-                if cfg.get('factor_text') and cfg.get('visible',False):entries.append((label.replace('标题','倍率'),('factor',key)))
+                if axis_display(cfg)[3]:entries.append((label,('axis',key)))
+                if cfg.get('factor_text') and axis_display(cfg)[0]:entries.append((label.replace('标题','倍率'),('factor',key)))
             for caption,target in sorted(entries,key=lambda row:object_rank(self.plot,*row[1])):
                 self.objects.addItem(caption,target)
             key=getattr(getattr(self.plot,'text_selection',None),'key',None)
             target=None
-            if self.plot.annotations.selected:target=('annotation',self.plot.annotations.selected)
+            if measurement and measurement.selected:target=("measurement", measurement.selected)
+            elif self.plot.annotations.selected:target=('annotation',self.plot.annotations.selected)
             elif key and key.startswith('legend'):target=('legend',None)
             elif key and key.endswith('_label'):target=('axis',key.rsplit('_',1)[0])
             elif key and key.endswith('_factor'):target=('factor',key.rsplit('_',1)[0])
@@ -81,11 +94,41 @@ class ObjectPosition(QtWidgets.QWidget):
         )
         self.origin.setEnabled(self.controls.explicit_target is not None)
         self.controls.refresh()
+        self.sync_reference_position()
+
+    def sync_reference_position(self):
+        target = self.controls.explicit_target
+        valid = target is not None and target[0] == "measurement"
+        self.reference_row.setVisible(valid)
+        if not valid:
+            return
+        item = self.plot.measurements.record(*target[1], visible=True)
+        if item is None:
+            self.reference_row.hide()
+            return
+        for index, (field, value) in enumerate(zip(self.reference_coords, item["value"])):
+            field.setEnabled(item["direction"] is None or item["direction"] == ("v" if index == 0 else "h"))
+            field.setText(f"{value:.14g}")
+
+    def set_reference_position(self):
+        target = self.controls.explicit_target
+        if target is None or target[0] != "measurement":
+            return
+        try:
+            coords = [float(field.text()) for field in self.reference_coords]
+        except ValueError:
+            self.sync_reference_position()
+            return
+        self.plot.measurements.set_value(*target[1], coords)
+        self.sync_reference_position()
 
     def choose(self, *args):
         selected=self.objects.currentData()
         if selected is None:
             self.controls.explicit_target=None
+            measurement = getattr(self.plot, "measurements", None)
+            if measurement:
+                measurement.select(None)
             self.plot.annotations.select(None)
             self.plot.text_selection.select(None)
             collection=getattr(getattr(self.plot,'extras',None),'collection',None)
@@ -93,11 +136,18 @@ class ObjectPosition(QtWidgets.QWidget):
             self.controls.refresh()
             return
         target = tuple(selected)
+        measurement = getattr(self.plot, "measurements", None)
+        if measurement:
+            measurement.select(target[1] if target[0] == "measurement" else None)
         self.plot.curve_selection.clear()
         collection = getattr(getattr(self.plot, 'extras', None), 'collection', None)
         if target[0] != 'inset' and collection is not None and collection.selected is not None:
             collection.select(None)
         self.controls.explicit_target = target
+        if target[0] == "measurement":
+            self.controls.refresh()
+            self.sync_reference_position()
+            return
         if target[0] == "annotation":
             self.plot.annotations.select(target[1])
         elif target[0] == "inset":

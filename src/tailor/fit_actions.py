@@ -54,7 +54,7 @@ class FitActions(QtCore.QObject):
         if 0 <= index < len(self.plot.fit_records):
             self.select(self.plot.fit_records[index]["id"])
 
-    def select(self, result_id, *, edit=False):
+    def select(self, result_id, *, edit=False, reveal=True):
         from tailor.manual_peaks import picking
 
         if picking(self.plot):
@@ -68,7 +68,8 @@ class FitActions(QtCore.QObject):
         self.plot.curve_selection.refresh()
         self.plot.text_selection.select(None)
         self.plot.annotations.select(None)
-        host=getattr(self.plot,'_fit_host',self.plot)
+        from tailor.fit_workflow import fit_context
+        host = fit_context(self.plot)
         if host is not self.plot:
             host.curve_selection.current=None;host.curve_selection.override_item=None
             host._selected_drawn_key=None;host.curve_selection.refresh()
@@ -81,38 +82,38 @@ class FitActions(QtCore.QObject):
         self.modify_id = result_id if edit else None
         self.current_id = result_id
         if hasattr(self.plot,'preferences'):self.plot.preferences.clear_curve_target()
-        host=getattr(self.plot,'_fit_host',None)
-        if host is not None and hasattr(host,'preferences'):host.preferences.clear_curve_target()
+        if host is not self.plot and hasattr(host, 'preferences'):
+            host.preferences.clear_curve_target()
         self.plot.preset_controls.sync_model()
+        self.plot.plot_initial_model()
         self.plot.plot_best_fit()
         self.plot.refresh_legend()
         self.sync()
-        host=getattr(self.plot,'_fit_host',None)
-        if host is not None and hasattr(host,'fit_router'):
-            host.fit_router.select_source(self.plot)
-            host.property_tabs.setCurrentWidget(host.fit_router)
+        if host is not self.plot and hasattr(host, 'fit_router'):
+            host.fit_router.select_source(self.plot, result=True)
+            if reveal:
+                host.property_tabs.setCurrentWidget(host.fit_router)
             host.queue_source_draw()
-        else:
+        elif reveal:
             self.plot.property_tabs.setCurrentWidget(self.page)
-        graph=host or self.plot
+        graph=host
         key=f'plot:{self.plot.id}:fit' if graph.presentation.multi else 'fit'
         item=graph._series.get(self.plot,{}).get('fit') if graph.presentation.multi else self.plot.fit_plot
         graph._selected_drawn_key=key
         graph.curve_selection.override_item=item
         graph.curve_selection.refresh()
-        graph.preferences.curve_target=('drawn',key)
+        graph.preferences.remember_curve_target('drawn', key)
         graph.preferences._curve_allowed=True
         graph.preferences.refresh_targets()
         graph.preferences.sync_curve_context('drawn',key)
         graph.quick_actions.sync()
-        from tailor.text_style_controls import reveal_section
-
-        reveal_section(self.plot, self.page, "参数与执行")
+        if reveal:
+            from tailor.text_style_controls import reveal_section
+            reveal_section(self.plot, self.page, "参数与执行")
 
     def refresh_result_choices(self,*args):
         if getattr(self.plot, '_publishing_fit', False):
             return
-        from tailor.fit_workflow import refresh_results
         from tailor.column_titles import remark
         changed = False
         sheet = self.plot.data_sheet.model
@@ -124,11 +125,12 @@ class FitActions(QtCore.QObject):
                     if entry.get('name') != name:
                         entry['name'] = name
                         changed = True
-        refresh_results(self.plot)
+        self.refresh_selector()
         if changed and not getattr(self.plot, '_publishing_fit', False):
             self.plot.refresh_legend()
 
     def sync(self):
+        self.refresh_selector()
         active = self.current() is not None
         self.hidden.setEnabled(active)
         self.delete.setEnabled(active)
@@ -136,9 +138,16 @@ class FitActions(QtCore.QObject):
             self.plot.ui.fit_button.setText(
                 "修改拟合" if self.modify_id is not None else "执行拟合"
             )
-            self.plot.ui.fit_button.setEnabled(bool(self.plot.model._model_expression.strip()))
-        from tailor.fit_workflow import refresh_results
+            control=self.plot.__dict__.get('preset_controls')
+            self.plot.ui.fit_button.setEnabled(control.can_execute() if control is not None else bool(self.plot.model._model_expression.strip()))
+
+    def refresh_selector(self):
+        from tailor.fit_workflow import fit_context, refresh_results
+
         refresh_results(self.plot)
+        router = getattr(fit_context(self.plot), "fit_router", None)
+        if router is not None and router.stack.currentWidget() is not self.page:
+            router.refresh_result_choice()
 
     def clear_selection(self):
         if self.modify_id is not None or self.current_id is not None:
@@ -203,7 +212,8 @@ class FitActions(QtCore.QObject):
 
             from tailor.result_pages import delete_fit
 
-            delete_fit(SimpleNamespace(plot=self.plot, record=record), delete_data=True)
+            if not delete_fit(SimpleNamespace(plot=self.plot, record=record)):
+                return
             self.modify_id = None
             self.current_id = None
             self.sync()
@@ -234,35 +244,42 @@ class FitActions(QtCore.QObject):
         if self.plot.active_fit_id in self.curves:
             self.curves[self.plot.active_fit_id].hide()
         active = records.get(self.plot.active_fit_id)
-        self.plot.fit_plot.setVisible(bool(active and not active.get("hidden")))
+        self.plot.fit_plot.setVisible(getattr(self.plot,'_variant_fit_result',None) is not None or bool(active and not active.get("hidden")))
         for curve in getattr(self.plot, "_component_curves", []):
             curve.setVisible(bool(active and not active.get("hidden")))
         host=getattr(self.plot,'_fit_host',None)
-        if host is not None and not getattr(host,'_graph_disposed',False):host.queue_source_draw()
+        if host is not None and not getattr(host,'_graph_disposed',False):
+            host.queue_fit_refresh()
         self.sync()
 
 
-def attach_history(plot, before, data_edit):
+def attach_history(plot, before, record, index, data_edit):
     """The existing spreadsheet write and fit records become one undo entry."""
     from tailor.fit_results import StoredFit, show_result
     from tailor.result_pages import fit_tabs, remove_fit_tab
 
     sheet = plot.data_sheet.model
-    after = (copy.deepcopy(plot.fit_records), plot.active_fit_id)
+    result_id = record["id"]
+    after = (copy.deepcopy(record), plot.active_fit_id)
 
     def restore(state):
-        plot.fit_records = copy.deepcopy(state[0])
+        plot.fit_records[:] = [record for record in plot.fit_records if record["id"] != result_id]
+        if state[0] is not None:
+            changed = copy.deepcopy(state[0])
+            plot.fit_records.insert(index, changed)
+            show_result(plot, changed, focus=False)
+        else:
+            tab = next((tab for tab in fit_tabs(plot.main_window)
+                        if tab.plot is plot and tab.id == result_id), None)
+            if tab is not None:
+                remove_fit_tab(plot.main_window, tab)
         plot.active_fit_id = state[1]
         current = next((r for r in plot.fit_records if r["id"] == state[1]), None)
         plot.model.best_fit = StoredFit(current, plot.model) if current else None
-        for tab in list(fit_tabs(plot.main_window)):
-            if tab.plot is plot:
-                remove_fit_tab(plot.main_window, tab)
-        for record in plot.fit_records:
-            show_result(plot, record, focus=False)
         if hasattr(plot, "fit_actions"):
             plot.fit_actions.modify_id = None
             plot.fit_actions.current_id = state[1]
+        plot.plot_initial_model()
         plot.plot_best_fit()
         plot.refresh_legend()
 

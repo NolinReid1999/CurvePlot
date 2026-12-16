@@ -2,17 +2,6 @@
 
 from dataclasses import dataclass
 
-from lmfit.models import (
-    ExponentialModel,
-    GaussianModel,
-    LinearModel,
-    LorentzianModel,
-    PolynomialModel,
-    QuadraticModel,
-    SineModel,
-)
-
-
 @dataclass(frozen=True)
 class FitPreset:
     key: str
@@ -90,13 +79,30 @@ DAMPED_SINE = FitPreset(
 POLYNOMIALS = tuple(
     FitPreset(
         f"polynomial_{degree}",
-        f"{degree} 次多项式",
+        f"{label}次多项式",
         "+".join(f"c{i}*x**{i}" for i in range(degree + 1)),
         False,
         False,
     )
-    for degree in range(3, 7)
+    for degree, label in enumerate("三四五六七八九", 3)
 )
+EXP_VARIANTS = tuple(
+    FitPreset(f"exp_decay_{n}", f"{n}项指数衰减",
+              "offset+" + "+".join(f"amplitude{i}*exp(-x/decay{i})" for i in range(1, n + 1)),
+              True, False)
+    for n in (2, 3)
+) + (
+    FitPreset("exp_growth", "单指数增长", "offset+amplitude*exp(x/decay)", True, False),
+    FitPreset("exp_delayed", "延迟单指数衰减",
+              "offset+amplitude*exp(-maximum(x-start,0)/decay)", True, False),
+)
+SIGMOIDS = (
+    FitPreset("logistic", "Logistic（原始剂量）", "high+(low-high)/(1+(x/midpoint)**hill)", False, False),
+    FitPreset("dose_response", "剂量响应（对数剂量）", "high+(low-high)/(1+10**((x-midpoint)*hill))", False, False),
+    FitPreset("boltzmann", "Boltzmann", "high+(low-high)/(1+exp((x-midpoint)/width))", False, False),
+)
+
+
 TREND_PRESETS = (
     FitPreset("trend_power", "幂函数趋势", "offset+amplitude*x**exponent", True, False),
     FitPreset("trend_log", "对数趋势", "offset+amplitude*log(x+shift)", True, False),
@@ -128,6 +134,9 @@ PRESETS = (
     SINE,
     DAMPED_SINE,
     EXPONENTIAL,
+    *EXP_VARIANTS,
+    *SIGMOIDS,
+    *(FitPreset(f"smoothing_spline_{degree}", f"{degree}次平滑样条" + ("（Cubic Smoothing Spline）" if degree == 3 else ""), "x+0*smooth", False, False) for degree in (2, 3, 4, 5)),
 )
 
 
@@ -141,8 +150,8 @@ def get_preset(key):
     ):
         family, n = key[len("multi_") :].rsplit("_", 1)
         n = int(n)
-        if not 2 <= n <= 20:
-            raise ValueError("峰数需在2到20之间")
+        if not 2 <= n <= 128:
+            raise ValueError("选峰数量超过当前模型支持的规模。")
         expression = "offset+" + "+".join(
             f"{family}(x,p{i}_amplitude,p{i}_center,p{i}_sigma)"
             for i in range(1, n + 1)
@@ -155,6 +164,11 @@ def get_preset(key):
 
 
 def create_library_model(key):
+    from lmfit.models import (
+        ExponentialModel, GaussianModel, LinearModel, LorentzianModel,
+        PolynomialModel, QuadraticModel, SineModel,
+    )
+
     if key.startswith("multi_"):
         get_preset(key)
         family, n = key[len("multi_") :].rsplit("_", 1)
@@ -165,7 +179,11 @@ def create_library_model(key):
             model += component
         return model
     if key.startswith("polynomial_"):
-        return PolynomialModel(degree=int(key.rsplit("_", 1)[1]))
+        degree = int(key.rsplit("_", 1)[1])
+        if degree > PolynomialModel.MAX_DEGREE:
+            from lmfit.models import ExpressionModel
+            return ExpressionModel(get_preset(key).expression, independent_vars=["x"])
+        return PolynomialModel(degree=degree)
     if key in {"sine", "damped_sine"}:
         return SineModel()
     if key in {"double_gaussian", "double_lorentzian"}:
@@ -185,6 +203,69 @@ def create_library_model(key):
         raise ValueError(f"Unknown preset key: {key}")
 
 
+def sine_seeds(x, y, relative):
+    """Estimate on the original sampling scale, then recover amplitude and phase."""
+    import numpy as np
+    from scipy.fft import next_fast_len
+    from scipy.signal import periodogram
+
+    keep = np.r_[True, np.diff(x) > 0]
+    if not keep.all():
+        x, y = x[keep], y[keep]
+    if len(x) < 4:
+        raise ValueError("估计正弦初值至少需要四个不同的 X 值。")
+    origin = float(x[0])
+    time = x - origin
+    spacing = float(time[-1] / (len(time) - 1))
+    signal = y
+    if not np.allclose(np.diff(time), spacing, rtol=1e-5, atol=spacing * 1e-8):
+        signal = np.interp(np.linspace(0, time[-1], len(time)), time, y)
+    frequencies, power = periodogram(signal, fs=1 / spacing, window="hann",
+                                      nfft=next_fast_len(2 * len(signal), real=True))
+    index = 1 + int(np.argmax(power[1:]))
+    if not power[index] > 0:
+        raise ValueError("正弦初值需要有变化的 Y 值。")
+    frequency = frequencies[index]
+    if 1 < index < len(power) - 1:
+        low, mid, high = np.log(np.maximum(power[index - 1:index + 2], np.finfo(float).tiny))
+        curvature = low - 2 * mid + high
+        if curvature < 0:
+            correction = np.clip(0.5 * (low - high) / curvature, -0.5, 0.5)
+            frequency += correction * frequencies[1]
+    omega = float(2 * np.pi * frequency)
+
+    # A fit of sine/cosine amplitudes is cheap even for a very long trace.
+    rng = np.random.default_rng(0)
+    sample = np.sort(rng.choice(len(time), 8192, replace=False)) if len(time) > 8192 else slice(None)
+    phase = omega * time[sample]
+    design = np.column_stack((np.ones_like(phase), np.sin(phase), np.cos(phase)))
+    offset, sine, cosine = np.linalg.lstsq(design, y[sample], rcond=None)[0]
+    shift = float(np.arctan2(cosine, sine))
+    if not relative:
+        shift = float((shift - np.remainder(omega * origin, 2 * np.pi) + np.pi) % (2 * np.pi) - np.pi)
+    return {
+        "offset": (float(offset), -np.inf, np.inf),
+        "amplitude": (float(np.hypot(sine, cosine)), 0, np.inf),
+        "frequency": (omega, 0, np.inf),
+        "shift": (shift, -2 * np.pi, 2 * np.pi),
+    }
+
+
+def fit_curve_grid(low, high, fit, count=1000, *, options=None):
+    import numpy as np
+
+    if options:
+        low, high = options.get("output_range", (low, high))
+        if options.get("output_points"):
+            return np.linspace(low, high, options["output_points"])
+    frequency = fit.params.get("frequency") if fit is not None else None
+    if frequency is not None:
+        cycles = abs(float(frequency.value) * (high - low)) / (2 * np.pi)
+        if np.isfinite(cycles):
+            count = max(count, int(min(60000, np.ceil(cycles * 12) + 1)))
+    return np.linspace(low, high, count)
+
+
 def guess_parameters(key, x, y):
     """Initial-value adapter; optimization remains in Tailor/lmfit."""
     import numpy as np
@@ -192,6 +273,8 @@ def guess_parameters(key, x, y):
 
     preset = get_preset(key)
     x, y = np.asarray(x), np.asarray(y)
+    if key.startswith('smoothing_spline_'):
+        return {'smooth':(0.01,0.,1e6)}
     if key.startswith("multi_"):
         n = int(key.rsplit("_", 1)[1])
         baseline = np.median(
@@ -260,10 +343,46 @@ def guess_parameters(key, x, y):
                 breakpoint2=(float(second), float(np.median(x)), float(x.max() - eps)),
             )
         return seeds
-    order = np.argsort(x)
-    x, y = x[order], y[order]
+    if np.any(np.diff(x) < 0):
+        order = np.argsort(x, kind="stable")
+        x, y = x[order], y[order]
     if len(x) < 3 or np.ptp(x) <= 0:
         raise ValueError("有效点不足或 X 没有变化")
+    if key in {p.key for p in EXP_VARIANTS}:
+        span = float(np.ptp(x))
+        edge = min(max(1, len(x) // 20), 100)
+        initial, final = float(np.median(y[:edge])), float(np.median(y[-edge:]))
+        if key.startswith("exp_decay_"):
+            n = int(key[-1])
+            seeds = {"offset": (final, -np.inf, np.inf)}
+            for i in range(1, n + 1):
+                seeds[f"amplitude{i}"] = ((initial - final)/n, -np.inf, np.inf)
+                seeds[f"decay{i}"] = (span * (0.05 * 3**(i - 1)), np.finfo(float).eps, np.inf)
+            return seeds
+        if key == "exp_growth":
+            # Centering is handled by the user's X reference. Bound the initial
+            # exponent to a representable range even for large X offsets.
+            decay = max(span / 3, abs(float(x[-1])) / 300)
+            amplitude = (final - initial) * np.exp(-float(x[-1]) / decay)
+            return {"offset": (initial, -np.inf, np.inf),
+                    "amplitude": (float(amplitude), -np.inf, np.inf),
+                    "decay": (decay, np.finfo(float).eps, np.inf)}
+        return {"offset": (final, -np.inf, np.inf), "amplitude": (initial-final, -np.inf, np.inf),
+                "decay": (span/4, np.finfo(float).eps, np.inf),
+                "start": (float(x.min()+0.1*span), float(x.min()), float(x.max()))}
+    if key in {p.key for p in SIGMOIDS}:
+        if key == "logistic" and np.any(x < 0):
+            raise ValueError("Logistic 原始剂量不能小于零。")
+        edge = max(1, len(x)//10)
+        low, high = float(np.median(y[:edge])), float(np.median(y[-edge:]))
+        center = float(x[np.argmin(abs(y - (low + high)/2))])
+        minimum = max(float(x.min()), np.finfo(float).eps) if key == "logistic" else float(x.min())
+        seeds = {"low": (low, -np.inf, np.inf), "high": (high, -np.inf, np.inf),
+                 "midpoint": (max(center, minimum), minimum, float(x.max()))}
+        parameter = "width" if key == "boltzmann" else "hill"
+        value = float(np.ptp(x)/8) if key == "boltzmann" else 1.
+        seeds[parameter] = (value, np.finfo(float).eps, np.inf)
+        return seeds
     offset = 0.0
     negative = False
     if preset.peak:
@@ -271,9 +390,20 @@ def guess_parameters(key, x, y):
         offset = float(np.median(np.r_[y[:edge], y[-edge:]]))
         negative = offset - y.min() > y.max() - offset
     elif key in {"sine", "damped_sine"}:
-        offset = float(np.mean(y))
+        seeds = sine_seeds(x, y, relative=key == "damped_sine")
+        if key == "damped_sine":
+            seeds.update(decay=(float(np.ptp(x) / 2), np.finfo(float).eps, np.inf),
+                         origin=(float(x[0]), -np.inf, np.inf))
+        return seeds
     elif preset.has_offset:
         offset = float(y[-1])
+    if key.startswith("polynomial_"):
+        from lmfit.models import PolynomialModel
+
+        degree = int(key.rsplit("_", 1)[1])
+        if degree > PolynomialModel.MAX_DEGREE:
+            coefficients = np.polynomial.Polynomial.fit(x, y, degree).convert().coef
+            return {f"c{i}": (float(value), -np.inf, np.inf) for i, value in enumerate(coefficients)}
     native = create_library_model(key)
     if key.startswith("double_"):
         sign = -1 if negative else 1
@@ -302,12 +432,6 @@ def guess_parameters(key, x, y):
             params[component.prefix + "center"].set(
                 value=float(center), min=float(x.min()), max=float(x.max())
             )
-    elif key in {"sine", "damped_sine"}:
-        # Native SineModel.guess expects evenly spaced ascending samples.
-        unique, index = np.unique(x, return_index=True)
-        grid = np.linspace(unique[0], unique[-1], min(4096, len(unique)))
-        yy = np.interp(grid, unique, y[index] - offset)
-        params = native.guess(yy, x=grid - (x[0] if key == "damped_sine" else 0))
     else:
         params = native.guess(
             y - offset, x=x, **({"negative": negative} if preset.peak else {})
@@ -319,15 +443,13 @@ def guess_parameters(key, x, y):
     }
     if preset.has_offset:
         seeds["offset"] = (offset, -np.inf, np.inf)
-    if key in {"exponential", "damped_sine"}:
+    if key == "exponential":
         value = seeds.get("decay", (np.ptp(x) / 2, 0, np.inf))[0]
         seeds["decay"] = (
             max(abs(value), np.finfo(float).eps),
             np.finfo(float).eps,
             np.inf,
         )
-    if key == "damped_sine":
-        seeds["origin"] = (float(x[0]), -np.inf, np.inf)
     return seeds
 
 

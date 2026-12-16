@@ -25,17 +25,40 @@ def sorted_sources(graph,visible=True):
                   key=lambda s:column_rank(s.data_sheet.model,s.model.y_col))
 
 
+def sync_choices(combo, choices, selected):
+    """Keep the current object by item data and leave unchanged popup rows in place."""
+    choices = list(choices)
+    previous = [combo.itemData(i) for i in range(combo.count())]
+    keys = [key for _, key in choices]
+    with QtCore.QSignalBlocker(combo):
+        if keys != previous:
+            combo.clear()
+            for title, key in choices:
+                combo.addItem(title, key)
+        else:
+            for i, (title, _) in enumerate(choices):
+                if title != combo.itemText(i):
+                    combo.setItemText(i, title)
+        index = keys.index(selected) if selected in keys else 0
+        if combo.currentIndex() != index:
+            combo.setCurrentIndex(index)
+    return combo.currentData()
+
+
 def fit_entries(graph,hidden=False):
-    from tailor.fit_workflow import result_sources
+    from tailor.fit_workflow import fit_context
     from tailor.column_titles import display
+    context = fit_context(graph)
+    sources = context.model._plots if context.presentation.multi else [context]
     rows=[]
-    for source in result_sources(graph):
+    for source in sources:
         for record in source.fit_records:
             title=display(source.data_sheet.model,record.get('column_id'))
-            if not title or bool(record.get('hidden',False))!=hidden:continue
-            context=getattr(graph,'_fit_host',graph)
+            if not title or bool(record.get('hidden', False)) != hidden:
+                continue
+            if source.id in context.presentation.extra_settings.get('deleted_curves', []):
+                continue
             if not hidden:
-                if context.presentation.multi and not source_visible(context,source):continue
                 prefix=f'plot:{source.id}:' if context.presentation.multi else ''
                 aliases=[prefix+'fit:'+str(record['id'])]
                 if source.active_fit_id==record['id']:aliases.append(prefix+'fit')
@@ -79,7 +102,8 @@ def curve_visible(graph,key,item=None):
     if fitted:
         source,identifier=fitted
         record=next((r for r in source.fit_records if r['id']==identifier),None)
-        return bool(record and not record.get('hidden') and (not graph.presentation.multi or source_visible(graph,source)))
+        deleted = graph.presentation.extra_settings.get('deleted_curves', [])
+        return bool(record and not record.get('hidden') and source.id not in deleted)
     for source in sorted_sources(graph,visible=False):
         if key==('data' if not graph.presentation.multi else f'plot:{source.id}:data'):
             return source_visible(graph,source)
@@ -154,7 +178,8 @@ def graph_columns(graph):
                 key=entry.get('column_id')
                 if key is None:continue
                 ref=(source.data_sheet.id,key);plotted.add(ref)
-                if record.get('hidden') or (graph.presentation.multi and not source_visible(graph,source)):hidden.add(ref)
+                if record.get('hidden') or source.id in graph.presentation.extra_settings.get('deleted_curves', []):
+                    hidden.add(ref)
     for key,status in graph.presentation.extra_settings.get('drawn_visibility',{}).items():
         if status not in {'hidden','deleted'}:continue
         ref=curve_column(graph,key)

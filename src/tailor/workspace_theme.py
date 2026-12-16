@@ -5,7 +5,7 @@ from PySide6 import QtCore
 
 from tailor.appearance import ink
 from tailor.graph_presentation import AXES
-from tailor.line_styles import curve_pen
+from tailor.line_styles import curve_pen, marker_pen
 
 
 def style_colors(item, style):
@@ -33,8 +33,26 @@ def style_colors(item, style):
         )
     item.setPen(pen)
     if item.opts.get("symbol") is not None:
-        item.setSymbolPen(ink(style.color))
+        item.setSymbolPen(marker_pen(style.color, style.line_width, style.marker_fill))
         item.setSymbolBrush(ink(style.color) if style.marker_fill else None)
+
+
+def canvas_background(plot, background=None):
+    from tailor.appearance import manager
+
+    mode = plot.presentation.extra_settings.get("drawing_background")
+    if mode in {"light", "dark"}:
+        background = "#000000" if mode == "dark" else "#ffffff"
+    elif background is None:
+        background = "#000000" if manager().dark(True) else "#ffffff"
+    return background
+
+
+def update_canvas_background(plot, background=None):
+    color = canvas_background(plot, background)
+    canvas = plot.ui.plot_widget
+    if canvas.backgroundBrush().color().name() != color:
+        canvas.setBackground(color)
 
 
 def apply_plot_theme(plot, background):
@@ -43,7 +61,7 @@ def apply_plot_theme(plot, background):
 
     plot.setUpdatesEnabled(False)
     try:
-        plot.ui.plot_widget.setBackground(background)
+        update_canvas_background(plot, background)
         pres = plot.presentation
         if pres.multi:
             for source, series in plot._series.items():

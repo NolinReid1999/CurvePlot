@@ -64,7 +64,10 @@ def normalize_control_heights(widget):
 def compact(widget):
     normalize_control_heights(widget)
     for layout in widget.findChildren(QtWidgets.QLayout):
-        if layout.parentWidget().objectName() != "elementButtons":
+        owner = layout.parentWidget()
+        structure = (isinstance(owner, FoldPanel) or owner.objectName() == 'inspectorBody'
+                     or owner.property('foldCard') or owner.property('inspectorHeader'))
+        if owner.objectName() != "elementButtons" and not structure:
             layout.setContentsMargins(0, 0, 0, 0)
         spacing = layout.property("compactSpacing")
         layout.setSpacing(7 if spacing is None else spacing)
@@ -128,9 +131,50 @@ class FoldPanel(QtWidgets.QWidget):
         root.addWidget(self.scroll)
         self.sections = []
 
+    def set_order_page(self, scope, page):
+        if getattr(self, "_order_page", None) == (scope, page):
+            return
+        if not hasattr(self, "_order_page"):
+            from tailor.app_preferences import preferences
+            preferences().changed.connect(self._group_order_changed)
+        self._order_page = (scope, page)
+        self.apply_group_order()
+
+    @QtCore.Slot(str)
+    def _group_order_changed(self, key):
+        from tailor.inspector_order import ORDER_KEY
+        if key == ORDER_KEY:
+            self.apply_group_order()
+
+    def apply_group_order(self):
+        from tailor.inspector_order import order_for
+
+        if not hasattr(self, "_order_page"):
+            return
+        order = order_for(*self._order_page, defaults=hasattr(self, "_original_group_order"))
+        if not order:
+            return
+        slots = [(index, record) for index, record in enumerate(self.sections)
+                 if record[1].property("sectionTitle") in order and self.open_layout.indexOf(record[0]) >= 0]
+        if not slots:
+            return
+        if not hasattr(self, "_original_group_order"):
+            self._original_group_order = True
+        sorted_records = sorted((record for _, record in slots),
+                                key=lambda record: order.index(record[1].property("sectionTitle")))
+        if all(record is replacement for (_, record), replacement in zip(slots, sorted_records)):
+            return
+        layout_slots = sorted(self.open_layout.indexOf(record[0]) for _, record in slots)
+        for _, record in slots:
+            self.open_layout.removeWidget(record[0])
+        for ((index, _), position, record) in zip(slots, layout_slots, sorted_records, strict=True):
+            self.sections[index] = record
+            self.open_layout.insertWidget(position, record[0])
+
     def pin_header(self, *widgets):
         """Use the same insets as the scrolling cards, without size-hint growth."""
         frame = QtWidgets.QWidget(self)
+        frame.setProperty('inspectorHeader', True)
         frame.setMinimumWidth(0)
         frame.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         layout = QtWidgets.QVBoxLayout(frame)
@@ -192,6 +236,8 @@ class FoldPanel(QtWidgets.QWidget):
         settings = QtCore.QSettings("PhysicsPlot", "FoldSections")
         saved = settings.value(type(self).__name__ + "/" + title, True, type=bool)
         self.set_open(record, False if initially_closed else saved)
+        if hasattr(self, "_order_page"):
+            QtCore.QTimer.singleShot(0, self, self.apply_group_order)
         return section
 
     def remember_open(self, record, opened):

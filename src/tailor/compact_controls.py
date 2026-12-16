@@ -62,11 +62,13 @@ class _FittedNumberDisplay(QtCore.QObject):
         full=repr(spin.value())
         spin.setToolTip((self.tooltip+'\n' if self.tooltip else '')+'完整数值：'+full)
         try:
-            if self.editing or spin.hasFocus():
+            editor = spin.lineEdit()
+            if self.editing or spin.hasFocus() or editor.hasFocus():
                 spin.opts['decimals']=17
                 return self.original(spin)
             text=self.original(spin)
-            width=spin.lineEdit().contentsRect().width()
+            margins = editor.textMargins()
+            width = editor.contentsRect().width() - margins.left() - margins.right()
             if width<=0:return text
             for precision in range(decimals-1,0,-1):
                 if spin.fontMetrics().horizontalAdvance(text)<=width:break
@@ -76,28 +78,43 @@ class _FittedNumberDisplay(QtCore.QObject):
         finally:
             spin.opts['decimals']=decimals
 
+    def can_reformat(self, spin):
+        editor = spin.lineEdit()
+        return not (spin.hasFocus() or editor.hasFocus() or editor.isModified())
+
+    def refresh_inactive(self):
+        spin = self.spin()
+        if spin is not None and self.can_reformat(spin):
+            spin.updateText()
+
     def eventFilter(self,watched,event):
         spin=self.spin()
         if spin is None:return False
         kind=event.type()
-        if kind==QtCore.QEvent.Paint and not spin.hasFocus():
+        if kind == QtCore.QEvent.Paint and self.can_reformat(spin):
             # A hidden/reparented editor can retain text formatted for its
             # previous width without another resize signal. Refresh before
             # paint, only when the existing formatter's result has changed.
             if spin.text()!=self.format_text():spin.updateText()
             return False
         if kind in (QtCore.QEvent.Resize,QtCore.QEvent.FontChange,QtCore.QEvent.StyleChange,QtCore.QEvent.FocusOut,QtCore.QEvent.FocusIn,QtCore.QEvent.WindowDeactivate):
-            if kind==QtCore.QEvent.FocusIn:
+            if kind==QtCore.QEvent.FocusIn and not spin.lineEdit().isModified():
                 self.editing=True
                 try:spin.updateText();spin.selectNumber()
                 finally:self.editing=False
-            elif kind==QtCore.QEvent.FocusOut:
-                self.editing=False
-                QtCore.QTimer.singleShot(0,spin,spin.updateText)
-            elif not spin.hasFocus():
+            elif kind != QtCore.QEvent.FocusIn:
                 # Let focus-out commit genuine edits before reformatting.
-                QtCore.QTimer.singleShot(0,spin,spin.updateText)
+                self.queue_update(spin)
         return False
+
+    def queue_update(self, spin):
+        if getattr(self, '_update_pending', False):
+            return
+        self._update_pending = True
+        def update():
+            self._update_pending = False
+            self.refresh_inactive()
+        QtCore.QTimer.singleShot(0, spin, update)
 
 
 def fit_number_display(spin):
@@ -433,7 +450,8 @@ class RichTextEdit(QtWidgets.QTextEdit):
 
     def apply_script(self, kind):
         from tailor.text_layout import selected_letters,format_letters
-        cursor=self.textCursor();letters=selected_letters(cursor)
+        cursor = self.textCursor()
+        letters = selected_letters(cursor, include_digits=True)
         if not letters:return
         desired=QtGui.QTextCharFormat.AlignSuperScript if kind=='sup' else QtGui.QTextCharFormat.AlignSubScript
         formats=[]
@@ -441,7 +459,7 @@ class RichTextEdit(QtWidgets.QTextEdit):
             probe=QtGui.QTextCursor(self.document());probe.setPosition(pos);probe.setPosition(pos+count,QtGui.QTextCursor.KeepAnchor)
             formats.append(probe.charFormat().verticalAlignment())
         value=QtGui.QTextCharFormat.AlignNormal if all(a==desired for a in formats) else desired
-        format_letters(cursor, lambda fmt, old:fmt.setVerticalAlignment(value))
+        format_letters(cursor, lambda fmt, old: fmt.setVerticalAlignment(value), include_digits=True)
         self.commit()
 
 
@@ -753,8 +771,10 @@ def style_numeric_value(field):
            "border-radius:5px;padding:3px 4px;font-weight:400;color:palette(text);")
     disabled = "background:palette(alternate-base);color:palette(dark);border-color:transparent;"
     selector = "QAbstractSpinBox" if isinstance(field,QtWidgets.QAbstractSpinBox) else "QLineEdit"
-    field.setStyleSheet(selector+" {"+css+"} "+selector+":focus {border-color:palette(link);} "+selector+":disabled {"+disabled+"}"+
-                       (" QAbstractSpinBox QLineEdit {border:0;background:transparent;padding:0;}" if isinstance(field,QtWidgets.QAbstractSpinBox) else ""))
+    sheet = (selector+" {"+css+"} "+selector+":focus {border-color:palette(link);} "+selector+":disabled {"+disabled+"}"+
+             (" QAbstractSpinBox QLineEdit {border:0;background:transparent;padding:0;}" if isinstance(field,QtWidgets.QAbstractSpinBox) else ""))
+    if field.styleSheet() != sheet:
+        field.setStyleSheet(sheet)
     field.setProperty('numericValueFrame', True)
 
 

@@ -94,13 +94,24 @@ def interval(expression, limits, previous=None, samples=None):
     return [float(result.min()),float(result.max())]
 
 
+def original_interval(limits, previous):
+    if not previous.get('domain'):
+        return None
+    try:
+        result = interval('x', limits, previous)
+    except (ValueError, ArithmeticError):
+        return None
+    return result if result[0] < result[1] else None
+
+
 def apply_transform(c,expression):
-    if not expression:return
     plot=c.plot;axis=c.current;horizontal=axis in {'x','top'}
+    cfg=plot.presentation.axes[axis]
+    previous=cfg.get('display_transform',{})
+    resetting=not expression
+    if (previous.get('expression') or cfg.get('expression', '')) == expression:return
     if getattr(plot,'_inset_parent',None) is not None:
         raise ValueError('放大图与原图共用数据，请在原图进行显示调整')
-    cfg=plot.presentation.axes[axis]
-    if cfg.get('display_transform',{}).get('expression')==expression:return
     owner=plot.main_window
     root=getattr(plot,'_embedded_parent',plot)
     native=getattr(getattr(root,'advanced_view',None),'native',None) if root is not plot else None
@@ -127,14 +138,15 @@ def apply_transform(c,expression):
         keys=list(dict.fromkeys(getattr(s.model,'x_col' if horizontal else 'y_col') for s in targets))
     model=sheet.model;dm=model.data_model;column_keys=list(model.columnLabels())
     from tailor.column_titles import remark
-    previous=cfg.get('display_transform',{})
     base=dict(zip(previous.get('results',[]),previous.get('sources',[])))
     keys=list(dict.fromkeys(base.get(k,k) for k in keys))
     error_base=previous.get('error_sources',{})
+    if resetting and (set(keys) | set(error_base.values())) - set(column_keys):
+        raise ValueError('原始数据列已不存在，无法恢复坐标轴数据')
     specs=[];slots={};exclusions={};error_formulas={}
     from tailor.cst_names import rename_variables
     from tailor.formula_policy import validate_formula
-    for key in keys:
+    for key in (() if resetting else keys):
         raw=np.asarray(dm.get_column(key),dtype=float)
         adjusted=values(expression,raw)
         validate_formula(rename_variables(expression,{'x':key}),column_keys)
@@ -145,7 +157,7 @@ def apply_transform(c,expression):
                       'source':json.dumps({'type':'axis_transform','column':key,'expression':expression},ensure_ascii=False)})
     # Symmetric error columns are transformed only when they remain symmetric.
     errors={}
-    for source in targets:
+    for source in (() if resetting else targets):
         key=base.get(getattr(source.model,'x_col' if horizontal else 'y_col'),getattr(source.model,'x_col' if horizontal else 'y_col'))
         err=getattr(source.model,'x_err_col' if horizontal else 'y_err_col')
         err=error_base.get(err,err)
@@ -178,31 +190,63 @@ def apply_transform(c,expression):
     bound_names=(bound_axis+'_min',bound_axis+'_max')
     old_limits=[getattr(holder,n) for n in bound_names]
     new_limits=list(old_limits)
-    finite=np.concatenate([np.asarray(dm.get_column(k),dtype=float) for k in keys])
-    finite=finite[np.isfinite(finite)]
-    domain=[float(finite.min()),float(finite.max())]
+    original_ranges=previous.get('original_ranges')
+    original_format=previous.get('original_format')
+    break_fields=('break_low','break_high','break_reference_span')
     if not previous:
-        specified=[v for v in old_limits if v is not None]
-        domain=[min([domain[0],*specified]),max([domain[1],*specified])]
-    elif previous.get('domain'):
-        domain=list(previous['domain'])
-    if any(v is not None for v in old_limits):
-        old_domain=values(previous['expression'],np.asarray(domain)) if previous else domain
-        endpoints=[v if v is not None else float(old_domain[i]) for i,v in enumerate(old_limits)]
-        converted=interval(expression,endpoints,previous,finite)
-        new_limits=[converted[i] if v is not None else None for i,v in enumerate(old_limits)]
-        if all(v is not None for v in new_limits) and new_limits[0]>=new_limits[1]:
-            raise ValueError('变换后的手动范围没有跨度，请先恢复自动范围')
+        original_format={
+            'major':cfg.get('major'),
+            'divisor':cfg['divisor'],
+            'precision_follow_interval':cfg.get('precision_follow_interval',cfg['precision']==0),
+        }
+        original_ranges={
+            'limits':old_limits,
+            'break':{key:cfg[key] for key in break_fields if key in cfg} if cfg.get('break_enabled') else {},
+            'insets':{},
+        }
+    if resetting:
+        if original_ranges is not None:
+            new_limits=original_ranges['limits']
+        elif any(v is not None for v in old_limits):
+            converted=None
+            if previous.get('domain'):
+                mapped=sorted(values(previous['expression'],np.asarray(previous['domain'])))
+                endpoints=[v if v is not None else mapped[i] for i,v in enumerate(old_limits)]
+                converted=original_interval(endpoints,previous)
+            new_limits=[converted[i] if converted and v is not None else None for i,v in enumerate(old_limits)]
+    else:
+        finite=np.concatenate([np.asarray(dm.get_column(k),dtype=float) for k in keys])
+        finite=finite[np.isfinite(finite)]
+        domain=previous.get('domain')
+        if not domain:
+            specified=[v for v in old_limits if v is not None] if not previous else []
+            domain=[min([float(finite.min()),*specified]),max([float(finite.max()),*specified])]
+        if any(v is not None for v in old_limits):
+            old_domain=values(previous['expression'],np.asarray(domain)) if previous else domain
+            endpoints=[v if v is not None else float(old_domain[i]) for i,v in enumerate(old_limits)]
+            converted=interval(expression,endpoints,previous,finite)
+            new_limits=[converted[i] if v is not None else None for i,v in enumerate(old_limits)]
+            if all(v is not None for v in new_limits) and new_limits[0]>=new_limits[1]:
+                raise ValueError('变换后的手动范围没有跨度，请先恢复自动范围')
     from tailor.inset_collection import entries as inset_entries
     from tailor.graph_presentation import physical,display
     inset_ranges={}
-    for entry in inset_entries(plot):
+    for entry in (inset_entries(plot) if previous or not resetting else ()):
         _,xkey,ykey=entry.inset_source()
         bounds=entry.cfg.get('inset',{}).get('range')
         if bounds and axis in {xkey,ykey}:
             indices=(0,2) if axis==xkey else (1,3)
             source_limits=physical(np.asarray(bounds)[list(indices)],cfg)
-            inset_ranges[entry.cfg['inset']['id']]=(indices,interval(expression,source_limits,previous,finite))
+            entry_id=entry.cfg['inset']['id']
+            if resetting:
+                saved=(original_ranges or {}).get('insets',{}).get(entry_id)
+                converted=saved or original_interval(source_limits,previous) or previous.get('domain')
+            else:
+                if not previous:
+                    original_ranges['insets'][entry_id]=source_limits.tolist()
+                converted=interval(expression,source_limits,previous,finite)
+            if converted is not None:
+                inset_ranges[entry_id]=(indices,converted)
     # Validate every result before touching the worksheet or graph mappings.
     before_axes=copy.deepcopy(plot.presentation.axes)
     before_bounds={key:getattr(plot.model,key) for key in ('x_min','x_max','y_min','y_max')}
@@ -222,7 +266,7 @@ def apply_transform(c,expression):
     if native:native.snapshot()
     before_presentations={g:g.presentation.to_dict() for g in changed_graphs}
     dirty_before=owner._is_dirty
-    original=model._snapshot()
+    original=None if resetting else model._snapshot()
     history_before=list(model._history);cursor_before=model._cursor
     refresh_graphs=[plot]+[g for entries in foreign.values() for g,_ in entries]
     try:
@@ -240,9 +284,13 @@ def apply_transform(c,expression):
                 dm._calculated_column_expression[new]=error_formulas[(key,err)]
                 dm._is_calculated_column_valid[new]=True
                 dm._excluded[new]=copy.deepcopy(dm._excluded.get(err,set()))
-        added=[]
-        if not model._structural('坐标轴显示调整',write):raise ValueError('无法为本次调整保留撤销记录')
-        table_edit=model._history[model._cursor-1]
+        added=[];table_edit=None
+        if resetting:
+            result_columns=dict(zip(keys,keys))
+        else:
+            if not model._structural('坐标轴显示调整',write):raise ValueError('无法为本次调整保留撤销记录')
+            table_edit=model._history[model._cursor-1]
+            result_columns={key:added[slot] for key,slot in slots.items()}
         for source,entries in foreign.items():
             for graph,new in entries:
                 graph.model._plots={new if s is source else s:i for s,i in graph.model._plots.items()}
@@ -261,9 +309,11 @@ def apply_transform(c,expression):
             x,y=source.model.x_col,source.model.y_col
             ex,ey=source.model.x_err_col,source.model.y_err_col
             if horizontal:
-                x=added[slots[key]];ex=added[errors[(key,err)]] if err else None
+                x=result_columns[key];ex=added[errors[(key,err)]] if err and not resetting else err
             else:
-                y=added[slots[key]];ey=added[errors[(key,err)]] if err else None
+                y=result_columns[key];ey=added[errors[(key,err)]] if err and not resetting else err
+            if resetting and (x,y,ex,ey)==(source.model.x_col,source.model.y_col,source.model.x_err_col,source.model.y_err_col):
+                continue
             name=lambda k:dm.get_column_name(k) if k else None
             source.change_data_source(sheet,name(x),name(y),name(ex),name(ey),refresh=False)
             source.model.best_fit=None
@@ -272,24 +322,49 @@ def apply_transform(c,expression):
             if hasattr(source,'fit_actions'):source.fit_actions.sync()
             if plot.presentation.multi:source._fit_host=plot
         if three:
-            view.cfg['xyz'][dimension]=[sheet.id,added[slots[key]]]
+            view.cfg['xyz'][dimension]=[sheet.id,result_columns[keys[0]]]
             view.cfg['refs']=[view.cfg['xyz'][1]]
         if native:
             node=next(n for n in native.cfg['nodes'] if n['id']==plot._panel_id)
             node['refs']=[[s.data_sheet.id,s.model.y_col] for s in native.source_documents(plot)]
             native.cfg['refs']=[r for n in native.cfg['nodes'] for r in n['refs']]
             if native.cfg['kind']=='bar':
-                if horizontal:native.cfg['bar_x_ref']=[sheet.id,added[slots[keys[0]]]]
+                if horizontal:native.cfg['bar_x_ref']=[sheet.id,result_columns[keys[0]]]
                 else:
                     for series in native.cfg.get('bar_series',[]):
                         old_key=base.get(series['ref'][1],series['ref'][1])
-                        if old_key in slots:series['ref']=[sheet.id,added[slots[old_key]]]
+                        if old_key in result_columns:series['ref']=[sheet.id,result_columns[old_key]]
             native.snapshot()
         cfg=plot.presentation.axes[axis]
-        cfg.update(expression='',divisor=1.,major=None,precision_follow_interval=True,
-                   display_transform={'expression':expression,'sources':keys,'results':[added[slots[k]] for k in keys],
-                                      'domain':domain,'error_sources':{added[slot]:err for (key,err),slot in errors.items()}})
-        if cfg.get('break_enabled'):
+        if resetting:
+            cfg['expression']=''
+            cfg.pop('display_transform',None)
+            if original_format is not None:
+                if cfg.get('major') is None and 'major' in original_format:
+                    cfg['major'] = original_format['major']
+                if cfg['divisor']==1.:cfg['divisor']=original_format['divisor']
+                if cfg.get('precision_follow_interval'):
+                    cfg['precision_follow_interval']=original_format['precision_follow_interval']
+            if previous and cfg.get('break_enabled'):
+                saved=(original_ranges or {}).get('break')
+                if saved:
+                    for field in break_fields:
+                        cfg.pop(field,None)
+                    cfg.update(saved)
+                else:
+                    limits=original_interval([cfg['break_low'],cfg['break_high']],previous)
+                    cfg.pop('break_reference_span',None)
+                    if limits:cfg['break_low'],cfg['break_high']=limits
+                    else:cfg['break_enabled']=False
+        else:
+            transform={'expression':expression,'sources':keys,'results':[result_columns[k] for k in keys],
+                       'domain':domain,'error_sources':{added[slot]:err for (key,err),slot in errors.items()}}
+            if original_ranges is not None:
+                transform['original_ranges']=original_ranges
+            if original_format is not None:
+                transform['original_format']=original_format
+            cfg.update(expression='',divisor=1.,precision_follow_interval=True,display_transform=transform)
+        if not resetting and cfg.get('break_enabled'):
             limits=interval(expression,[cfg['break_low'],cfg['break_high']],previous)
             cfg['break_low'],cfg['break_high']=limits
             cfg['break_reference_span']=float(np.ptp(values(expression,np.asarray(domain))))
@@ -326,9 +401,10 @@ def apply_transform(c,expression):
         plot.presentation.extra_settings=before_extra
         for name,value in before_bounds.items():setattr(plot.model,name,value)
         for name,value in before_sides.items():setattr(plot.presentation,name,value)
-        guard=model.removal_guard;model.removal_guard=None
-        try:model._restore(original)
-        finally:model.removal_guard=guard
+        if original is not None:
+            guard=model.removal_guard;model.removal_guard=None
+            try:model._restore(original)
+            finally:model.removal_guard=guard
         model._history=history_before;model._cursor=cursor_before;model.historyChanged.emit()
         for g,state in before_presentations.items():g.presentation.load(state)
         refresh(plot,refresh_graphs)
@@ -338,7 +414,7 @@ def apply_transform(c,expression):
         states=after_sources if forward else before_sources
         maps=after_mappings if forward else mappings
         # Undo source references before removing their newly generated columns.
-        if forward:
+        if forward and table_edit is not None:
             if table_edit.forward() is False:return False
         for g,mapping in maps.items():g.model._plots=dict(mapping)
         for s,state in states.items():restore_source(s,state)
@@ -346,7 +422,7 @@ def apply_transform(c,expression):
         plot.presentation.extra_settings=copy.deepcopy(after_extra if forward else before_extra)
         for key,value in (after_bounds if forward else before_bounds).items():setattr(plot.model,key,value)
         for key,value in (after_sides if forward else before_sides).items():setattr(plot.presentation,key,value)
-        if not forward and table_edit.backward() is False:
+        if not forward and table_edit is not None and table_edit.backward() is False:
             for g,mapping in after_mappings.items():g.model._plots=dict(mapping)
             for s,state in after_sources.items():restore_source(s,state)
             plot.presentation.axes=copy.deepcopy(after_axes)
@@ -361,8 +437,11 @@ def apply_transform(c,expression):
             view.cfg=plot.presentation.extra_settings['advanced']
             if hasattr(plot,'advanced_controls'):plot.advanced_controls.load(view.cfg)
         plot._clear_remembered_zoom();refresh(plot,refresh_graphs)
-    model._history[model._cursor-1]=Edit('坐标轴显示调整',lambda:restore(False),lambda:restore(True),table_edit.size+16384)
-    model.historyChanged.emit();owner.mark_project_dirty()
+    if table_edit is None:
+        model._record(Edit('恢复坐标轴显示',lambda:restore(False),lambda:restore(True),16384))
+    else:
+        model._history[model._cursor-1]=Edit('坐标轴显示调整',lambda:restore(False),lambda:restore(True),table_edit.size+16384)
+        model.historyChanged.emit();owner.mark_project_dirty()
     return added
 
 

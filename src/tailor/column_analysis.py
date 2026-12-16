@@ -5,9 +5,6 @@ filter examples (BSD-3-Clause); calls stay in the installed SciPy implementation
 """
 
 import numpy as np
-from scipy import fft, integrate, interpolate, signal, stats
-
-from tailor.processing_kernel import process_xy
 
 STATISTICS = {
     "mean": "均值",
@@ -80,6 +77,9 @@ def aligned_reference(x, reference, align=False):
 
 
 def analyze(x, y, method, options=None, reference=None):
+    from scipy import fft, integrate, interpolate, signal, stats
+    from tailor.processing_kernel import process_xy
+
     o = options or {}
     x, y = np.array(x, dtype=float, copy=True), np.array(y, dtype=float, copy=True)
     if x.ndim != 1 or y.shape != x.shape or not len(y):

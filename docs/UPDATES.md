@@ -1,9 +1,15 @@
-# 更新检测
+# 更新检测与渠道说明
 
-数据来源：`https://api.github.com/repos/NolinReid1999/CurvePlot/releases/latest`。
+CurvePlot 按分发渠道分别提供更新检查，两种渠道均**不上传**工作表数据、`.cur` 工程文件、AI 对话内容或个人凭据：
 
-自动检查每24小时最多一次，失败也计入；手动检查可立即触发。同一版本选择稍后提醒后7天内不自动重复弹出，新版或手动检查不受影响。网络传输超时8秒，总请求上限10秒。更新按钮只打开仓库的HTTPS Release页面。
+## 1. GitHub Releases 渠道（macOS DMG 与 Windows 独立 EXE）
 
-发布者只需修改 `src/tailor/version.py`，GitHub使用 `v1.0.2` 等正式标签，取消预发布/草稿并设为Latest。若新版本是草稿或预发布，当前正式版本检测不会把它当作更新。
+- **数据来源**：`https://api.github.com/repos/NolinReid1999/CurvePlot/releases/latest`（Windows 端使用系统 Schannel TLS）。
+- **检查策略**：自动检查每 **24 小时**最多触发一次，手动检查（设置页或快捷栏）不受限制；对同一版本选择「稍后提醒」后 **7 天**内不再自动弹出。
+- **超时与安全**：网络传输超时 8 秒、总请求上限 10 秒，失败或离线不影响软件正常使用。下载按钮仅在浏览器打开官方 HTTPS Release 页面，**不会自动下载覆盖或静默执行安装程序**。
+- **版本比较**：统一读取 `src/tailor/version.py` 并通过 `packaging.version` 按数字版本与构建号对比；草稿（Draft）与预发布（Pre-release）不会触发正式版更新提示。
 
-对比采用packaging.version数字版本及build序号，不使用字符串字典序。更新检测不上传数据表、工程文件或访问令牌。
+## 2. Microsoft Store 渠道（Windows MSIX）
+
+- Windows 商店版通过系统 `StoreContext` API（`get_app_and_optional_store_package_updates_async`）查询微软商店更新，并在用户确认后交由 Windows 系统下载和安装。
+- 商店版在打包时排除 GitHub 更新模块，独立 EXE 版在打包时排除 Store 更新模块，两个渠道互不干扰。

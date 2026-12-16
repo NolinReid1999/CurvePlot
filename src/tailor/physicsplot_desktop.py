@@ -9,11 +9,12 @@ from pathlib import Path
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from tailor import config, project_files
+from tailor import config, dialogs
 from tailor.crash_diagnostics import valid_event
+from tailor.windows_package import application_updater, has_ai_access
 from tailor.app import MainWindow
 from tailor.csv_format_dialog import CSVFormatDialog, FormatParameters
-from tailor.data_model import DataModel
+from tailor.data_model import DataModel, ROW_NUMBER_COLUMN
 from tailor.data_sheet import DataSheet
 from tailor.project_actions import ProjectActions
 
@@ -26,9 +27,11 @@ class CsvReader(QtCore.QThread):
     loaded = QtCore.Signal(object)
     failed = QtCore.Signal(str)
 
-    def __init__(self, filename, parameters, parent=None):
+    def __init__(self, filename, parameters, parent=None, *, append_columns=()):
         super().__init__(parent)
         self.filename, self.parameters = filename, parameters
+        self.append_columns = append_columns
+        self.data = self.error = None
 
     def run(self):
         try:
@@ -39,18 +42,21 @@ class CsvReader(QtCore.QThread):
                 data = read_excel(self.filename, self.parameters)
             else:
                 data.import_csv(self.filename, self.parameters)
+            self.data = data
             self.loaded.emit(data)
         except Exception as exc:  # noqa: BLE001 - relay worker failure
-            self.failed.emit(str(exc))
+            self.error = str(exc) or type(exc).__name__
+            self.failed.emit(self.error)
 
 
 class PhysicsPlotWindow(ProjectActions, MainWindow):
     def __init__(self, projects=None):
         from tailor.gui_lifecycle import install_gui_collector
         install_gui_collector()
-        from tailor.project_session import ProjectSession
+        from tailor.project_session import ProjectHost, ProjectSession
 
         self.projects = projects if projects is not None else ProjectSession()
+        self.host = ProjectHost(self.projects)
         self.project_name = self.projects.next_name()
         self._reader = None
         self._reader_pending = False
@@ -63,7 +69,7 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
         from tailor.ui_theme import setup_application_style
 
         setup_application_style()
-        super().__init__(add_sheet=True)
+        super().__init__(add_sheet=False, parent=self.host.stack)
         self.setAcceptDrops(True)
         from tailor.popup_controls import install_popup_policy
 
@@ -76,14 +82,11 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
         self.ui.actionDuplicate_Data_Sheet.setVisible(False) if hasattr(
             self.ui, "actionDuplicate_Data_Sheet"
         ) else None
-        self.projects.register(self)
         self.ui.actionQuit.triggered.disconnect()
         self.ui.actionQuit.triggered.connect(self.projects.quit_all)
         self.ui.actionClose.triggered.disconnect()
-        self.ui.actionClose.triggered.connect(self.projects.host.hide)
+        self.ui.actionClose.triggered.connect(self.host.close)
         self.ui.actionAbout_Tailor.setText(f"关于 {APP_NAME}…")
-        self.ui.actionCheck_for_updates.setText("检查更新…")
-        self.ui.actionCheck_for_updates.setVisible(True)
         self.svg_export_action = QtGui.QAction("导出图形为 SVG…", self)
         self.svg_export_action.triggered.connect(lambda: self.export_graph(".svg"))
         self.ui.menuFile.addAction(self.svg_export_action)
@@ -107,11 +110,12 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
         bands_help.triggered.connect(open_bands)
         self.ui.menuHelp.addAction(bands_help)
         from tailor.recovery import Recovery
+        sheet = self.add_data_sheet()
+        sheet._initial_placeholder = True
+        sheet.selection_changed()
+        self.mark_project_dirty(False)
         self.recovery = Recovery(self)
-
-    def check_for_updates(self, silent=False):
-        from tailor.update_check import for_application
-        return for_application().check(manual=not silent)
+        self.projects.register(self)
 
     def manual_path(self):
         if getattr(sys, "frozen", False):
@@ -129,7 +133,8 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
             self.statusBar().showMessage("未找到功能手册，请检查安装文件。")
 
     def create_plot_tab(self, data_sheet, x_var, y_var, x_err=None, y_err=None):
-        if any(p.data_sheet is data_sheet and p.model.y_col == y_var and p.model.x_col != x_var for p in self.get_plots()):
+        if any(p.data_sheet is data_sheet and p.model.y_col == y_var and p.model.x_col != x_var
+               and ROW_NUMBER_COLUMN not in (x_var, p.model.x_col) for p in self.get_plots()):
             self.statusBar().showMessage("不支持同一Y列同时对应不同X列；请复制Y列后再绘图。", 8000)
             return None
         for label in (x_err, y_err):
@@ -149,7 +154,7 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
         apply_text_styles(plot)
         return plot
 
-    def ask_and_create_plot_tab(self, columns=None):
+    def ask_and_create_plot_tab(self, columns=None, *, row_numbers=False, worksheet_filters=()):
         if isinstance(columns,bool):columns=None  # QAction.triggered(bool) compatibility
         if (
             getattr(self.ui.tabWidget.currentWidget(), "advanced_view", None)
@@ -167,7 +172,11 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
             return None
         if sheet is None:
             return None
-        if sheet.model.columnCount() == 1 and sheet.model.rowCount():
+        picker = getattr(sheet, 'plot_type_picker', None)
+        if columns is None and picker is not None and picker.row_numbers.isChecked():
+            columns = picker.axis_columns()
+            row_numbers = True
+        if not row_numbers and sheet.model.columnCount() == 1 and sheet.model.rowCount():
             # A one-column instrument trace uses a generated index, never overwrites its values.
             sheet.model.set_column_metadata(0, role="Y")
             if not sheet.model.append_column(
@@ -205,15 +214,14 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
                     xs = [keys.index(paired)]
             except (ValueError, TypeError):
                 pass
-        picker=getattr(sheet,'plot_type_picker',None)
         if columns is None and picker is not None and picker._axis_y_keys is not None:
             columns=picker.axis_columns()
         if columns is not None:xs=list(columns[0])
-        if len(xs) != 1:
+        if not row_numbers and len(xs) != 1:
             if columns is not None:
                 self.statusBar().showMessage('请选择一个X列和至少一个Y列。',5000);return None
             return super().ask_and_create_plot_tab()
-        x = xs[0]
+        x = None if row_numbers else xs[0]
         ys = [
             column
             for column in selected
@@ -227,9 +235,19 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
                 self.statusBar().showMessage('请添加至少一个Y列。',5000);return None
             return super().ask_and_create_plot_tab()
         labels = sheet.model.columnLabels()
+        if worksheet_filters:
+            from tailor.worksheet_rows import filter_mask
+
+            visible_rows = filter_mask(sheet.model.data_model._data, worksheet_filters)
+            hidden_rows = sheet.model.data_model._hidden_rows
+            if hidden_rows:
+                visible_rows[list(hidden_rows)] = False
+        else:
+            visible_rows = True
+        x_key = ROW_NUMBER_COLUMN if row_numbers else labels[x]
         x_values = np.asarray(
             __import__("pandas").to_numeric(
-                sheet.model.data_model.get_column(labels[x]), errors="coerce"
+                sheet.model.data_model.get_column(x_key), errors="coerce"
             ),
             dtype=float,
         )
@@ -238,7 +256,7 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
 
             from tailor.axis_extensions import convert_series
 
-            raw = pd.Series(sheet.model.data_model.get_column(labels[x]))
+            raw = pd.Series(sheet.model.data_model.get_column(x_key))
             dates = pd.to_datetime(raw, errors="coerce", utc=True, format="mixed")
             converted, _ = convert_series(
                 raw,
@@ -254,7 +272,7 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
                 ),
                 dtype=float,
             )
-            if not np.any(np.isfinite(x_values) & np.isfinite(y_values)):
+            if not np.any(np.isfinite(x_values) & np.isfinite(y_values) & visible_rows):
                 self.statusBar().showMessage(
                     f"列 {sheet.model.columnName(column)} 没有与 X 对应的有效数值，未创建图形。"
                 )
@@ -277,14 +295,21 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
                      yerr[0] if len(yerr) == 1 and len(ys) == 1 else None)
             plot = (self.create_plot_tab if len(ys) == 1 else
                     lambda *args: create_source(self, *args))(
-                sheet, labels[x], labels[column],
+                sheet, x_key, labels[column],
                 labels[xerr[0]] if len(xerr) == 1 else None,
                 labels[error] if error is not None else None,
             )
             if plot is None:
                 return None
+            if worksheet_filters:
+                plot.model.worksheet_filters = tuple(tuple(rule) for rule in worksheet_filters)
+                plot.presentation.extra_settings["worksheet_filters"] = list(plot.model.worksheet_filters)
+                if len(ys) == 1:
+                    plot.update_plot()
             plots.append(plot)
         result = plots[0] if len(plots) == 1 else create_group(self, plots)
+        from tailor.document_names import record_creation
+        record_creation(self, result, sheet.model)
         self.refresh_project_tree()
         return result
 
@@ -352,6 +377,10 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
         if any(isinstance(tab, DataSheet) and tab.clipboard_busy() for tab in old):
             self.statusBar().showMessage("后台剪贴板操作尚未结束，未清空工程。")
             return
+        if (link := getattr(self, "_field_wave", None)) is not None:
+            link.closed()
+            self.ui.tabWidget.currentChanged.disconnect(link.show_action)
+            self._field_wave = None
         super().clear_all(add_sheet)
         if add_sheet:
             self.ui.tabWidget.currentWidget()._initial_placeholder = True
@@ -359,7 +388,7 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
         for tab in old:
             if isinstance(tab, DataSheet):
                 tab.model.clear_history()
-            if hasattr(tab.ui, "plot_widget"):
+            if hasattr(tab.__dict__.get('ui'), "plot_widget"):
                 from tailor.curve_controls import dispose_graph
 
                 dispose_graph(tab)
@@ -397,7 +426,8 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
         for tab in tabs:
             if isinstance(tab, DataSheet):
                 tab.model.clear_history()
-            if hasattr(tab.ui, "plot_widget"):
+            if (tab.__dict__.get('_native_source_pending', False)
+                    or hasattr(tab.__dict__.get('ui'), "plot_widget")):
                 from tailor.curve_controls import dispose_graph
 
                 dispose_graph(tab)
@@ -425,9 +455,10 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
             event.acceptProposedAction()
             self.projects.activate(self)
             data_paths = []
+            only_projects = all(Path(path).suffix.lower() == ".cur" for path in paths)
             for path in paths:
                 if Path(path).suffix.lower() == ".cur":
-                    self.open_project_dialog(filename=path)
+                    self.open_project_dialog(filename=path, background=only_projects)
                 else:
                     data_paths.append(path)
             if data_paths:
@@ -469,62 +500,91 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
                 self.choose_csv_format(entry)
 
     def choose_csv_format(self, filename):
-        if Path(filename).suffix.lower() in {".xlsx", ".xls"}:
-            from tailor.excel_import import choose_excel
-
-            return choose_excel(self, filename)
         if self.csv_import_busy():
             self.statusBar().showMessage("正在读取文件，请等待完成。")
             return
-        dialog = CSVFormatDialog(filename, self)
-        if dialog.exec() == QtWidgets.QDialog.Accepted:
-            self.start_csv_import(filename, dialog.get_format_parameters())
-        else:
-            self._csv_queue.clear()
+        dialog = CSVFormatDialog(filename, self.host)
+        try:
+            if dialog.exec() != QtWidgets.QDialog.Accepted:
+                self._csv_queue.clear()
+                return
+            append_columns = dialog.selected_append_columns()
+            if dialog.excel:
+                selected = dialog.sheets.currentItem()
+                if selected is None:
+                    self.csv_import_failed("请选择有效的 Excel 工作表。")
+                    return
+                self.start_csv_import(filename, dialog.excel_parameters(selected.text()),
+                                      append_columns=append_columns)
+            else:
+                self.start_csv_import(filename, dialog.get_format_parameters(),
+                                      append_columns=append_columns)
+        finally:
+            dialog.deleteLater()
 
-    def start_csv_import(self, filename, parameters):
+    def start_csv_import(self, filename, parameters, *, append_columns=()):
         if self.csv_import_busy():
             return False
-        previous = getattr(self, "_progress", None)
-        if previous is not None:
-            previous.deleteLater()
-        self._progress = QtWidgets.QProgressDialog(
-            "正在后台读取数据…", "取消导入", 0, 0, self
+        self._progress = dialogs.progress_dialog(
+            self.host, "导入数据", "正在后台读取数据…", "取消导入", maximum=0
         )
-        self._progress.setWindowModality(QtCore.Qt.NonModal)
-        self._progress.setMinimumDuration(0)
         self._cancel_import = False
-        self._progress.canceled.connect(lambda: setattr(self, "_cancel_import", True))
-        if self._reader is not None:
-            self._reader.deleteLater()
-        self._reader = CsvReader(filename, parameters, self)
-        self._reader.loaded.connect(lambda data: self.finish_csv_import(filename, data))
-        self._reader.failed.connect(self.csv_import_failed)
-        self._reader.finished.connect(self._after_csv_thread)
+        self._progress.canceled.connect(self.cancel_csv_import)
+        self._reader = CsvReader(filename, parameters, self, append_columns=append_columns)
+        self._reader.finished.connect(self._after_csv_thread, QtCore.Qt.QueuedConnection)
         self._reader_pending = True
         self._reader.start()
         return True
 
+    def cancel_csv_import(self):
+        self._cancel_import = True
+        self._csv_queue.clear()
+        progress = getattr(self, "_progress", None)
+        if progress is not None:
+            progress.hide()
+
+    @QtCore.Slot()
     def _after_csv_thread(self):
-        self._reader_pending = False
-        if self._cancel_import:
-            self._csv_queue.clear()
-        elif self._csv_queue:
-            QtCore.QTimer.singleShot(0, self, self._next_csv)
+        reader, self._reader = self._reader, None
+        progress, self._progress = self._progress, None
+        try:
+            progress.hide()
+            progress.deleteLater()
+            if self._cancel_import:
+                return
+            if reader.error is not None:
+                self.csv_import_failed(reader.error)
+            elif reader.data is not None:
+                header = (reader.parameters["header"] if isinstance(reader.parameters, dict)
+                          else reader.parameters.header)
+                self.finish_csv_import(reader.filename, reader.data, append_columns=reader.append_columns,
+                                       use_header=header is not None and header is not False)
+        finally:
+            self._reader_pending = False
+            reader.deleteLater()
+            if self._csv_queue and not self.projects.quitting:
+                QtCore.QTimer.singleShot(0, self, self._next_csv)
 
     def csv_import_failed(self, message):
         self._csv_queue.clear()
-        self._progress.reset()
-        QtWidgets.QMessageBox.warning(self, "导入失败", message)
+        dialogs.warning(self.host, "导入失败", message)
 
-    def finish_csv_import(self, filename, data):
-        self._progress.reset()
+    def finish_csv_import(self, filename, data, *, append_columns=(), use_header=True):
         if self._cancel_import:
             return
         sheet = self.get_data_sheets()[0]
-        from tailor.single_sheet import overwrite_import
-
-        keys = overwrite_import(sheet, data, str(Path(filename)))
+        from tailor.single_sheet import append_import, overwrite_import
+        origin = str(Path(filename))
+        if hasattr(data, "excel_sheet_name"):
+            origin += f" · {data.excel_sheet_name}"
+        try:
+            if append_columns:
+                keys = append_import(sheet, data, origin, columns=append_columns, use_header=use_header)
+            else:
+                keys = overwrite_import(sheet, data, origin)
+        except Exception as error:
+            self.csv_import_failed(str(error))
+            return
         sheet._initial_placeholder = False
         self.ui.tabWidget.setCurrentWidget(sheet)
         self.refresh_project_tree()
@@ -536,13 +596,28 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
             if warnings
             else ""
         )
-        for index, label in enumerate(keys):
-            if str(data.get_column_names()[index]) in warnings:
-                sheet.model._metadata[label]["comment"] = (
-                    f"导入时 {warnings[str(data.get_column_names()[index])]} 个非数值单元格转换为空值；原文件数据记录示例：{getattr(data, 'import_samples', {}).get(str(data.get_column_names()[index]), [])}"
+        names = data.get_column_names()
+        for index, label in zip(append_columns or range(len(keys)), keys, strict=True):
+            if str(names[index]) in warnings:
+                field = "import_warning" if append_columns else "comment"
+                sheet.model._metadata[label][field] = (
+                    f"导入时 {warnings[str(names[index])]} 个非数值单元格转换为空值；原文件数据记录示例：{getattr(data, 'import_samples', {}).get(str(names[index]), [])}"
                 )
+        if append_columns:
+            from tailor.column_titles import letters
+
+            positions = {key: i for i, key in enumerate(sheet.model.columnLabels())}
+            if len(keys) == 1:
+                target = letters(positions[keys[0]])
+            else:
+                first, last = positions[keys[0]], positions[keys[-1]]
+                target = (f"{letters(first)}–{letters(last)}" if last - first + 1 == len(keys)
+                          else f"{letters(first)}…{letters(last)}（跳过占用列）")
+            description = f"已将所选数据导入 {target} 列"
+        else:
+            description = "已替换工作表并从A列导入"
         self.statusBar().showMessage(
-            f"已从A列覆盖导入 {data.num_rows():,} 行 × {data.num_columns()} 列 · {Path(filename).name}{suffix}"
+            f"{description} {data.num_rows():,} 行 × {len(keys)} 列 · {Path(filename).name}{suffix}"
         )
 
     def eventFilter(self, watched, event):
@@ -567,10 +642,19 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
             return True
         return super().eventFilter(watched, event)
 
-    def load_project(self, filename, *, record_recent=True):
+    def load_project(self, filename, *, record_recent=True, prepared=None):
+        steps = self.restore_project_steps(filename, record_recent=record_recent, prepared=prepared)
+        try:
+            while True:
+                next(steps)
+        except StopIteration as finished:
+            return finished.value
+
+    def restore_project_steps(self, filename, *, record_recent=True, prepared=None):
         if self.data_operation_busy():
             self.statusBar().showMessage("后台数据操作尚未结束，请稍后打开工程。")
             return False
+        from tailor import project_files
         from tailor.project_load_cover import ProjectLoadCover
         cover = ProjectLoadCover(self)
         tabs = self.ui.tabWidget
@@ -594,6 +678,8 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
                 if source not in old_documents:old_documents.append(source)
         old_name = self.project_name
         old_windows = self.window_mode.snapshot()
+        old_ai_chat = self.ai_mode.snapshot() if hasattr(self, "ai_mode") else {}
+        old_ai_enabled = self.ai_mode.enabled if hasattr(self, "ai_mode") else False
         notebooks = {}
         for name in ("_fit_result_page", "_processing_result_page"):
             if hasattr(self, name):
@@ -608,16 +694,29 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
         )
         tabs.blockSignals(True)
         self.window_mode.reset()
+        if hasattr(self, "ai_mode"):
+            self.ai_mode.reset()
         tabs.clear()
         success = False
         self._defer_project_restore = True
         self._restore_created=[]
         try:
-            project_files.load_project_from_path(self, Path(filename))
+            if prepared is None:
+                file_baseline = project_files.load_project_from_path(self, Path(filename), fingerprint=True)
+            else:
+                from tailor.ai.project_session import identity
+
+                model, frames, file_baseline = prepared
+                path, signature, _ = file_baseline
+                if identity(path) != signature:
+                    raise OSError("工程在准备期间被其他操作修改，请重新打开。")
+                yield from project_files.restore_project_steps(self, model, frames=frames)
             success = True
         except Exception as exc:  # noqa: BLE001 - restore live tabs on any loading failure
             cover.finish()
             self.window_mode.reset()
+            if hasattr(self, "ai_mode"):
+                self.ai_mode.reset()
             failed=[tabs.widget(i) for i in range(tabs.count())]
             tabs.clear()
             failed.extend(w for w in self._restore_created if w not in failed)
@@ -626,7 +725,8 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
                     continue
                 if hasattr(widget, "result_kind"):
                     widget.dispose()
-                elif hasattr(widget.ui, "plot_widget"):
+                elif (widget.__dict__.get('_native_source_pending', False)
+                      or hasattr(widget.__dict__.get('ui'), "plot_widget")):
                     from tailor.curve_controls import dispose_graph
 
                     dispose_graph(widget)
@@ -651,9 +751,12 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
                 tabs.addTab(widget, widget.name)
             tabs.setCurrentIndex(current)
             self.window_mode.restore(old_windows)
+            if hasattr(self, "ai_mode"):
+                self.ai_mode.restore(old_ai_chat)
+                self.ai_mode.toggle(old_ai_enabled)
             self._is_dirty = state[3]
             self.project_name = old_name
-            QtWidgets.QMessageBox.warning(self, "工程打开失败，原工程已保留", str(exc))
+            dialogs.warning(self, "工程打开失败，原工程已保留", str(exc))
         finally:
             self._defer_project_restore = False
             del self._restore_created
@@ -668,7 +771,8 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
                     widget.model.clear_history()
                 if hasattr(widget, "result_kind"):
                     widget.dispose()
-                elif hasattr(widget.ui, "plot_widget"):
+                elif (widget.__dict__.get('_native_source_pending', False)
+                      or hasattr(widget.__dict__.get('ui'), "plot_widget")):
                     from tailor.curve_controls import dispose_graph
 
                     dispose_graph(widget)
@@ -677,6 +781,7 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
                 getattr(self, "_loaded_project_name", None) or Path(filename).stem
             )
             self._set_project_path(filename)
+            self._ai_saved_file = file_baseline
             if record_recent:
                 self.update_recent_files(str(filename))
             self.mark_project_dirty(False)
@@ -712,8 +817,20 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
     def new_project(self):
         return self.projects.create(self)
 
-    def open_project_dialog(self, event=None, filename=None):
-        return super().open_project_dialog(event=event, filename=filename)
+    def open_project_dialog(self, event=None, filename=None, *, background=None):
+        if background is None:
+            background = filename is None
+        if not background:
+            return super().open_project_dialog(event=event, filename=filename)
+        if filename is None:
+            from tailor.app import TAILOR_PROJECT_FILTER
+            filename = self.get_open_filename_dialog(filter=TAILOR_PROJECT_FILTER)
+        if filename:
+            self.set_recent_directory(Path(filename).parent)
+            return self.projects.open(self, filename, background=True)
+
+    def open_recent_project_action(self, filename):
+        return self.open_project_dialog(filename=filename, background=True)
 
     def update_window_title(self):
         title = f"{APP_NAME}—{self.project_name}"
@@ -758,6 +875,9 @@ class PhysicsPlotWindow(ProjectActions, MainWindow):
 class DesktopApplication(QtWidgets.QApplication):
     def open_path(self, path):
         window = getattr(self, 'window', None)
+        if window is None and hasattr(self, "_curve_projects"):
+            self._curve_projects.reopen()
+            window = self._curve_projects.active
         if window is None:
             if not hasattr(self, 'pending_paths'):
                 self.pending_paths = []
@@ -766,7 +886,7 @@ class DesktopApplication(QtWidgets.QApplication):
         if Path(path).suffix.lower() in {'.csv', '.tsv', '.txt', '.xlsx', '.xls'}:
             window.choose_csv_format(path)
         else:
-            window.open_project_dialog(filename=path)
+            window.open_project_dialog(filename=path, background=True)
 
     def open_pending_files(self, paths=()):
         pending = [*paths, *getattr(self, 'pending_paths', ())]
@@ -781,16 +901,15 @@ class DesktopApplication(QtWidgets.QApplication):
             and window is not None
             and not getattr(self, "_allow_quit", False)
         ):
-            window.projects.quit_all()
+            QtCore.QTimer.singleShot(0, window.projects, window.projects.quit_all)
             event.ignore()
             return True
-        if (
-            event.type() == QtCore.QEvent.ApplicationActivate
-            and window is not None
-            and not window.projects.host.isVisible()
-            and not window.projects.quitting
-        ):
-            window.projects.reopen()
+        if event.type() == QtCore.QEvent.ApplicationActivate:
+            projects = getattr(self, "_curve_projects", None)
+            if projects is not None and not projects.quitting and (
+                projects.host is None or not projects.host.isVisible()
+            ):
+                projects.reopen()
         if event.type() == QtCore.QEvent.FileOpen:
             # Cocoa can replay the Python launcher itself as a FileOpen event.
             # Only supported data/project files may enter project-opening UI.
@@ -815,6 +934,8 @@ def wait_for_fit(plot, timeout_ms=15000):
 
 
 def smoke_check(window, output: Path):
+    from tailor import project_files
+
     """Exercise bundled imports, fitting, project round-trip and PDF export."""
     output.mkdir(parents=True, exist_ok=True)
     plot = window.open_example()
@@ -869,6 +990,8 @@ def smoke_check(window, output: Path):
     assert svg.tag.endswith("svg")
     assert any(node.tag.endswith("path") for node in svg.iter())
     assert not any(node.tag.endswith("image") for node in svg.iter())
+    x, y, _, _ = plot.model.get_data()
+    assert plot.point_inspector.select_near(x[0], y[0], (0.01, 0.01)) == 0
     result = {
         "version": VERSION,
         "status": "passed",
@@ -944,9 +1067,10 @@ def smoke_check(window, output: Path):
     loop.exec()
     QtWidgets.QApplication.processEvents()
     assert not window.csv_export_busy() and window._csv_writer.outcome == "saved"
-    assert (output / "worksheet-check.csv").stat().st_size > 100
-    x, y, _, _ = plot.model.get_data()
-    assert plot.point_inspector.select_near(x[0], y[0], (0.01, 0.01)) == 0
+    from csv import reader
+
+    with (output / "worksheet-check.csv").open(encoding="utf-8", newline="") as stream:
+        assert next(reader(stream)) == ["x", "bundle verification"]
     result_path = output / "result.json"
     result["checks"] += [
         "500000-row background CSV import",
@@ -971,12 +1095,16 @@ def quick_check(window, output):
     result = run_core(window, output)
     result.update(version=VERSION, build=BUILD,
                   frozen=bool(getattr(sys, 'frozen', False)), status='passed')
-    (output / 'result.json').write_text(json.dumps(result, ensure_ascii=False, indent=2))
+    (output / 'result.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
     for project in window.projects.windows:
         project.mark_project_dirty(False)
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--prepare-curve-project":
+        from tailor.project_read import worker_main
+
+        return worker_main(sys.argv[2], sys.argv[3])
     parser = argparse.ArgumentParser(description=f"{FULL_NAME} desktop")
     parser.add_argument("project", nargs="*")
     parser.add_argument("--smoke-test", type=Path, metavar="OUTPUT_DIRECTORY")
@@ -1022,37 +1150,81 @@ def main():
     install_translations(app)
     window = PhysicsPlotWindow()
     app.window = window
+    app._curve_projects = window.projects
     app.open_pending_files(args.project)
     window = window.projects.active or window
     window.projects.activate(window)
-    if not check_dir:
-        from tailor.update_check import for_application
-        checker = for_application()
-        QtCore.QTimer.singleShot(1500, checker, lambda: checker.check(manual=False))
+    if sys.platform == "win32" and not check_dir:
+        QtCore.QTimer.singleShot(0, window.host, window.host.animate_startup)
+    if has_ai_access() and (not check_dir or os.environ.get("CURVE_LIVE_DIAGNOSTIC") == "1"):
+        from tailor.ai.delivery_ui import install
+        app._curve_ai_delivery = install(window)
+    if not check_dir and (updater := application_updater()) is not None:
+        QtCore.QTimer.singleShot(1500, updater, lambda: updater.check(owner=window.projects.host))
     if startup_check:
+        startup_deadline = QtCore.QDeadlineTimer(60000)
 
-        def finish_startup_check():
+        def perform_startup_check():
+            nonlocal window
+            busy = bool(window.projects._project_readers) or any(
+                p.graph_initialization_busy() for p in window.projects.windows
+            )
+            if busy and not startup_deadline.hasExpired():
+                QtCore.QTimer.singleShot(50, finish_startup_check)
+                return
+            window = window.projects.active or window
             payload = {
                 "version": VERSION,
                 "build": BUILD,
-                "native_menu": window.projects.host.menuBar().isNativeMenuBar(),
+                "native_menu": window.host.menuBar().isNativeMenuBar(),
                 "platform": app.platformName(),
                 "settings_role": window._settings_action.menuRole().name,
                 "title": window.windowTitle(),
                 "icon": not app.windowIcon().isNull(),
+                "initialization_complete": not busy,
+                "project_opened": bool(window._project_filename),
+                "worksheets": [
+                    {"rows": sheet.model.rowCount(), "columns": sheet.model.columnCount()}
+                    for sheet in window.get_data_sheets()
+                ],
             }
+            if busy:
+                (Path(startup_check) / 'startup.json').write_text(
+                    json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+                app._allow_quit = True
+                QtCore.QCoreApplication.exit(1)
+                return
             if os.environ.get("CURVE_ANALYSIS_CHECK") == "1":
                 from tailor.release_analysis_check import run
 
                 payload["analysis"] = run(window, Path(startup_check))
+            if os.environ.get('CURVE_UI_WORKFLOW_CHECK') == '1':
+                from tailor.release_ui_check import run
+                payload['ui_workflows'] = run(window, Path(startup_check)/'ui-workflows')
+            if os.environ.get('CURVE_QUICK_ACTIONS_CHECK') == '1':
+                from tailor.release_quick_actions_check import run
+
+                payload['quick_actions'] = run(window, Path(startup_check)/'quick-actions')
+            if os.environ.get('CURVE_R3_CHECK') == '1':
+                from tailor.release_r3_check import run
+                payload['r3'] = run(window, Path(startup_check)/'r3')
             (Path(startup_check) / "startup.json").write_text(
-                json.dumps(payload, ensure_ascii=False)
+                json.dumps(payload, ensure_ascii=False), encoding='utf-8'
             )
             for project in list(window.projects.windows):
                 project.clear_all(False)
             QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
             app._allow_quit = True
             QtCore.QCoreApplication.exit(0)
+
+        def finish_startup_check():
+            try:
+                perform_startup_check()
+            except Exception:
+                import traceback
+                (Path(startup_check) / 'startup-error.txt').write_text(traceback.format_exc(), encoding='utf-8')
+                app._allow_quit = True
+                QtCore.QCoreApplication.exit(1)
 
         QtCore.QTimer.singleShot(
             min(

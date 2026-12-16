@@ -40,7 +40,7 @@ class Ui_PlotTab(object):
         self.verticalLayout_5.setSpacing(-1)
 #endif
         self.verticalLayout_5.setObjectName(u"verticalLayout_5")
-        self.plot_widget = PlotWidget(PlotTab)
+        self.plot_widget = PlotWidget(PlotTab, enableMenu=False)
         self.plot_widget.setObjectName(u"plot_widget")
 
         self.verticalLayout_5.addWidget(self.plot_widget)

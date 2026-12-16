@@ -4,9 +4,20 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtWidgets
 
-from tailor import project_files
+from tailor import dialogs, project_files
 from tailor.app import CSV_FILE_FILTER, TAILOR_PROJECT_FILTER
 from tailor.project_writer import CsvWriter, ProjectWriter
+
+
+
+def worksheet_csv_snapshot(sheet):
+    model = sheet.model
+    frame = model.data_model._data.copy(deep=True)
+    frame.columns = [
+        model.column_metadata(column).get("comment") or model.columnName(column)
+        for column in range(model.columnCount())
+    ]
+    return frame
 
 
 class ProjectActions:
@@ -14,6 +25,8 @@ class ProjectActions:
         import shiboken6
         if not shiboken6.isValid(self):
             return False
+        if getattr(self, "_ai_live_saving", False):
+            return True
         if self._saver is not None and not shiboken6.isValid(self._saver):
             return False
         recovery = getattr(self, 'recovery', None)
@@ -22,9 +35,7 @@ class ProjectActions:
         )
 
     def csv_import_busy(self):
-        return self._reader is not None and (
-            self._reader_pending or self._reader.isRunning()
-        )
+        return self._reader_pending or (self._reader is not None and self._reader.isRunning())
 
     def data_operation_busy(self):
         return (
@@ -103,14 +114,7 @@ class ProjectActions:
     def start_csv_export(self, sheet, filename):
         if self.data_operation_busy():
             return False
-        data = sheet.model.data_model
-        snapshot = {
-            name: data._data[label].to_numpy(copy=True)
-            for label, name in zip(
-                data.get_column_labels(), data.get_column_names(), strict=True
-            )
-        }
-        return self.start_csv_snapshot_export(snapshot, filename)
+        return self.start_csv_snapshot_export(worksheet_csv_snapshot(sheet), filename)
 
     def start_csv_snapshot_export(self, snapshot, filename):
         """Share the existing atomic background exporter with fit results."""
@@ -121,19 +125,12 @@ class ProjectActions:
             self._csv_writer.deleteLater()
         if hasattr(self, "_csv_progress"):
             self._csv_progress.deleteLater()
-        self._csv_progress = QtWidgets.QProgressDialog(
-            "正在导出 Excel…"
+        self._csv_progress = dialogs.progress_dialog(
+            self, "导出数据", "正在导出 Excel…"
             if Path(filename).suffix.lower() == ".xlsx"
             else "正在导出 CSV…",
             "取消导出",
-            0,
-            100,
-            self,
         )
-        self._csv_progress.setWindowModality(QtCore.Qt.NonModal)
-        self._csv_progress.setMinimumDuration(0)
-        self._csv_progress.setAutoClose(False)
-        self._csv_progress.setValue(0)
         self._csv_writer = CsvWriter(snapshot, filename, self)
         self._csv_progress.canceled.connect(self._csv_writer.requestInterruption)
         self._csv_writer.progress.connect(self._csv_progress.setValue)
@@ -152,7 +149,7 @@ class ProjectActions:
         elif job.outcome == "cancelled":
             self.statusBar().showMessage("已取消导出，原文件和工作表均保留。")
         else:
-            QtWidgets.QMessageBox.warning(
+            dialogs.warning(
                 self, "导出失败，原文件和工作表均保留", job.error
             )
 
@@ -190,7 +187,7 @@ class ProjectActions:
         try:
             snapshot = project_files.capture_project_snapshot(self)
         except Exception as error:  # noqa: BLE001 - snapshot failures must preserve dirty project
-            QtWidgets.QMessageBox.warning(
+            dialogs.warning(
                 self, "未能准备保存，当前工程已保留", str(error)
             )
             return False
@@ -198,19 +195,14 @@ class ProjectActions:
             self._saver.deleteLater()
         self._save_revision = self._project_revision
         self._save_continuation = after_save
-        if hasattr(self, "_save_progress"):
-            self._save_progress.deleteLater()
         previous = getattr(self, "_save_progress", None)
         if previous is not None:
             previous.deleteLater()
-        self._save_progress = QtWidgets.QProgressDialog(
-            "正在后台保存工程…", "取消保存", 0, 100, self
+        self._save_progress = dialogs.progress_dialog(
+            self, "保存工程", "正在后台保存工程…", "取消保存"
         )
-        self._save_progress.setWindowModality(QtCore.Qt.NonModal)
-        self._save_progress.setMinimumDuration(0)
-        self._save_progress.setAutoClose(False)
-        self._save_progress.setValue(0)
         self._saver = ProjectWriter(snapshot, filename, self)
+        self._saver.capture_fingerprint = hasattr(self, "_ai_saved_file") or getattr(self, "_ai_live_project", False)
         self._save_progress.canceled.connect(self._saver.requestInterruption)
         self._saver.progress.connect(self._save_progress.setValue)
         self._saver.finished.connect(self._after_project_save)
@@ -230,6 +222,8 @@ class ProjectActions:
             self.projects.quitting = False
         if job.outcome == "saved":
             self._set_project_path(job.filename)
+            if job.capture_fingerprint:
+                self._ai_saved_file = job.file_fingerprint
             self.update_recent_files(str(job.filename))
             revision = self._save_revision
             if revision == self._project_revision:
@@ -256,7 +250,7 @@ class ProjectActions:
         elif job.outcome == "cancelled":
             self.statusBar().showMessage("已取消保存，原工程文件和当前修改均保留。")
         else:
-            QtWidgets.QMessageBox.warning(
+            dialogs.warning(
                 self, "保存失败，原文件和当前修改均保留", job.error
             )
 
@@ -274,17 +268,7 @@ class ProjectActions:
             return False
         if not self._is_dirty:
             return True
-        answer = QtWidgets.QMessageBox.warning(
-            self,
-            "保存工程",
-            "当前工程有未保存的修改。",
-            buttons=(
-                QtWidgets.QMessageBox.Save
-                | QtWidgets.QMessageBox.Discard
-                | QtWidgets.QMessageBox.Cancel
-            ),
-            defaultButton=QtWidgets.QMessageBox.Cancel,
-        )
+        answer = dialogs.confirm_save(self, "保存工程", "当前工程有未保存的修改。")
         if answer == QtWidgets.QMessageBox.Discard:
             return True
         if answer == QtWidgets.QMessageBox.Save:

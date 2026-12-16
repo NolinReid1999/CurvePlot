@@ -11,10 +11,11 @@ import asteval
 import numpy as np
 import pandas as pd
 
-from tailor.cst_names import get_variable_names, rename_variables
 from tailor.csv_format_dialog import FormatParameters
 from tailor.csv_options import resolve_delimiter
 from tailor.formula_policy import validate_formula
+
+ROW_NUMBER_COLUMN = "curve_row_number"
 
 
 class DataModel:
@@ -34,9 +35,12 @@ class DataModel:
     def __init__(self) -> None:
         self._data = pd.DataFrame()
         self._excluded = {}
+        self._hidden_rows = set()
         self._col_names = {}
         self._calculated_column_expression = {}
         self._is_calculated_column_valid = {}
+        self._cell_formulas = {}
+        self._cell_errors = {}
 
     def num_rows(self):
         """Return the number of rows in the table."""
@@ -70,6 +74,8 @@ class DataModel:
             value (float): value to insert
         """
         self._data.iat[row, column] = value
+        from tailor.cell_formulas import clear_block
+        clear_block(self,row,column,1,1)
         label = self.get_column_label(column)
         self.recalculate_columns_from(label)
 
@@ -97,6 +103,8 @@ class DataModel:
             value (float): the value to set all cells to.
         """
         self._data.iloc[start_row : end_row + 1, start_column : end_column + 1] = value
+        from tailor.cell_formulas import clear_block
+        clear_block(self,start_row,start_column,end_row-start_row+1,end_column-start_column+1)
         label = self.get_column_label(start_column)
         self.recalculate_columns_from(label)
 
@@ -120,6 +128,8 @@ class DataModel:
             values (np.ndarray): the values to insert into the cells.
         """
         height, width = values.shape
+        from tailor.cell_formulas import clear_block
+        clear_block(self,start_row,start_column,height,width)
         self._data.iloc[
             start_row : start_row + height, start_column : start_column + width
         ] = values
@@ -139,6 +149,9 @@ class DataModel:
             key: {r + count if r >= row else r for r in rows}
             for key, rows in self._excluded.items()
         }
+        self._hidden_rows = {r + count if r >= row else r for r in self._hidden_rows}
+        from tailor.cell_formulas import remap_rows
+        remap_rows(self,{r:r+count if r>=row else r for r in range(len(self._data))})
         new_data = pd.DataFrame.from_dict(
             {col: count * [np.nan] for col in self._data.columns}
         )
@@ -164,6 +177,7 @@ class DataModel:
         self._data = self._data.drop(index=range(row, row + count)).reset_index(
             drop=True
         )
+        self.recalculate_all_columns()
 
     def insert_columns(self, column: int, count: int):
         """Insert columns into the table.
@@ -199,6 +213,10 @@ class DataModel:
             if self.is_calculated_column(label):
                 del self._calculated_column_expression[label]
             del self._col_names[label]
+
+        if self._cell_formulas:
+            self.recalculate_all_columns()
+            return
 
         # if there are columns left to the right of the removed column(s),
         # recalculate them
@@ -300,6 +318,8 @@ class DataModel:
         expression = self._calculated_column_expression.get(label, None)
 
         if expression:
+            from tailor.cst_names import get_variable_names, rename_variables
+
             try:
                 var_names = get_variable_names(expression)
             except SyntaxError:
@@ -334,6 +354,8 @@ class DataModel:
         """
         if self.is_calculated_column(label):
             # mapping: names -> labels, so must reverse _col_names mapping
+            from tailor.cst_names import rename_variables
+
             mapping = {v: k for k, v in self._col_names.items()}
             try:
                 transformed = rename_variables(expression, mapping)
@@ -353,6 +375,11 @@ class DataModel:
             label (str): the column label to start from.
         """
         idx = self._data.columns.get_loc(label)
+        if self._cell_formulas:
+            from tailor.cell_formulas import recalculate
+            recalculate(self)
+            return
+        self._cell_errors={}
         for column in self._data.columns[idx:]:
             if self.is_calculated_column(column):
                 self.recalculate_column(column)
@@ -363,6 +390,11 @@ class DataModel:
         If data is entered or changed, the calculated column values must be
         updated. This method will manually recalculate all column values, from left to right.
         """
+        if self._cell_formulas:
+            from tailor.cell_formulas import recalculate
+            recalculate(self)
+            return
+        self._cell_errors={}
         for column in self._data.columns:
             if self.is_calculated_column(column):
                 self.recalculate_column(column)
@@ -479,6 +511,8 @@ class DataModel:
         Returns:
             The column name as a string.
         """
+        if label == ROW_NUMBER_COLUMN:
+            return "行号"
         return self._col_names[label]
 
     def get_column_names(self) -> list[str]:
@@ -501,6 +535,8 @@ class DataModel:
         Returns:
             An np.ndarray containing the column values.
         """
+        if label == ROW_NUMBER_COLUMN:
+            return np.arange(1, len(self._data) + 1, dtype=float)
         return self._data[label].to_numpy()
 
     def is_calculated_column(self, label: str):
@@ -551,6 +587,8 @@ class DataModel:
         """
         if not self.is_calculated_column(label):
             return False
+        from tailor.cst_names import get_variable_names
+
         expression = self._calculated_column_expression[label]
         try:
             variables = get_variable_names(expression)
@@ -597,6 +635,7 @@ class DataModel:
         col_labels = [self._create_new_column_label() for _ in range(len(df.columns))]
 
         self._excluded = {}
+        self._hidden_rows = set()
         self._data = df.rename(
             columns={name: label for name, label in zip(col_names, col_labels)}
         )
@@ -647,6 +686,7 @@ class DataModel:
 
         # save final data and recalculate values in calculated columns
         self._data = final_data
+        self._hidden_rows = {row for row in self._hidden_rows if row < len(final_data)}
         # Imported columns contain new source values; old masks cannot refer to them.
         self._excluded = {
             key: {r for r in rows if r < len(final_data)}

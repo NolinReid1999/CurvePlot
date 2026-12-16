@@ -9,6 +9,11 @@ PARAMETERS={
     'shift':'Phase φ','decay':'Time constant τ','origin':'Time origin','rate':'Rate',
     'exponent':'Exponent','breakpoint':'Breakpoint','breakpoint2':'Second breakpoint',
     'delta':'Slope change','delta2':'Second slope change',
+    'baseline_slope':'Baseline slope','start':'Decay onset','low':'Initial plateau',
+    'high':'Final plateau','midpoint':'Midpoint','hill':'Hill coefficient',
+    'width':'Transition width','half_life':'Half-life',
+    'peak_to_peak':'Theoretical peak-to-peak (2|A|)', 'sine_maximum':'Theoretical maximum',
+    'sine_minimum':'Theoretical minimum', 'envelope_span_at_origin':'Envelope span at the origin (2|A₀|)',
 }
 STATISTICS={'均值':'Mean','中位数':'Median','标准差':'Standard deviation','标准误':'Standard error',
     '最小值':'Minimum','最大值':'Maximum','有效点数':'Valid points','积分':'Integral',
@@ -38,6 +43,10 @@ def parameter_name(name,preset=None):
     match=re.fullmatch(r'p(\d+)_(.+)',name)
     prefix='Peak '+match[1]+' · ' if match else ''
     key=match[2] if match else name
+    if key=='intercept' and preset=='linear':return prefix+'Y-intercept'
+    if key=='x_intercept':return prefix+'X-intercept'
+    if key == 'amplitude' and preset in {'sine', 'damped_sine'}:
+        return prefix + ('Amplitude A' if preset == 'sine' else 'Reference amplitude A₀')
     if key=='amplitude' and preset and ('gaussian' in preset or 'lorentzian' in preset):
         return prefix+'Area'
     return prefix+PARAMETERS.get(key,key)
@@ -59,23 +68,36 @@ def model_name(record):
 
 
 def fit_rows_english(rows,record):
-    cfg=record['settings'];weighted=bool(cfg['columns'][3])
+    from tailor.fit_results import record_weight_mode
+    cfg = record['settings']
+    mode = record_weight_mode(record)
+    weighted = mode != 'none'
     labels={'model':'Model','equation':'Equation','source':'Source','range':'Fit range','status':'Status',
-        'created':'Completed','n':'Number of points','r2':'R²','adjusted_r2':'Adjusted R²','rmse':'RMSE',
+        "created": "Completed", "linear_point": "Required point", "linear_slope": "Fixed slope",
+        "linear_intercept_x": "Fixed X intercept", "linear_intercept_y": "Fixed Y intercept", 'n':'Number of points','r2':'R²','adjusted_r2':'Adjusted R²','rmse':'RMSE',
         'sse':'Residual sum of squares','nvarys':'Free parameters','weight':'Weighting',
         'dof':'Degrees of freedom','redchi':'Reduced χ²' if weighted else 'Residual variance',
-        'evaluations':'Evaluations','message':'Convergence message'}
+        'evaluations':'Evaluations','message':'Convergence message', 'x_extent':'Actual X extent',
+        'source_rows':'Worksheet rows', 'selected_rows':'Row filter', 'batch_mode':'Batch fit mode'}
     result=[]
     for key,label,value,selected in rows:
         if key.startswith(('parameter:','feature:')):
             label=parameter_name(key.split(':',1)[1],cfg['preset'])
-            value=value.replace('（固定）',' (fixed)')
+            if key == 'parameter:amplitude' and cfg['preset'] in {'sine', 'damped_sine'}:
+                label = 'Fitted amplitude A' if cfg['preset'] == 'sine' else 'Fitted reference amplitude A₀'
+            value=value.replace('（固定）',' (fixed)').replace('（约束派生）', ' (derived)')
         else:
             label=labels.get(key,label)
         if key=='model':value=model_name(record)
         elif key=='range' and not cfg['use_domain']:value='All valid data'
-        elif key=='status':value='Stale — refit required' if record['stale'] else 'Fit completed'
-        elif key=='weight':value='Y-error weighted' if weighted else 'Unweighted'
+        elif key=='status':
+            value = ("Stale — refit required" if record["stale"] else
+                     "Line determined by constraints" if value == "直线已由约束确定" else "Fit completed")
+        elif key == 'batch_mode':
+            value = {'独立拟合':'Independent', '共享参数':'Shared parameters', '合并数据':'Concatenated'}.get(value, value)
+        elif key=='weight':
+            value = {'instrumental': 'Y-error weighted', 'direct': 'Direct weights',
+                     'xy': 'X/Y orthogonal distance regression', 'none': 'Unweighted'}[mode]
         result.append((key,label,value,selected))
     return result
 

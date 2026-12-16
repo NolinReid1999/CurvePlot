@@ -1,8 +1,10 @@
 """Native menus and one application-level preferences window."""
 
 from tailor.compact_controls import CheckButton
+from tailor.windows_package import application_updater
 
 from pathlib import Path
+import sys
 
 from PySide6 import QtCore, QtGui, QtWidgets
 import shiboken6
@@ -15,9 +17,11 @@ def system_icon():
         QtWidgets.QApplication.instance().styleHints().colorScheme()
         == QtCore.Qt.ColorScheme.Dark
     )
-    return QtGui.QIcon(
-        str(RESOURCES / ("curve-dark.png" if dark else "curve-light.png"))
-    )
+    path=RESOURCES / ("curve-dark.png" if dark else "curve-light.png")
+    if sys.platform=='win32':
+        from tailor.windows_branding import cropped_image
+        return QtGui.QIcon(QtGui.QPixmap.fromImage(cropped_image(str(path))))
+    return QtGui.QIcon(str(path))
 
 
 def refresh_icon(*args):
@@ -29,6 +33,11 @@ def refresh_icon(*args):
         # teardown. Never call a QWidget API on that foreign object.
         if isinstance(window, QtWidgets.QWidget) and shiboken6.isValid(window):
             window.setWindowIcon(icon)
+            # Embedded project controllers retain their own explicit icon.
+            # Activating one later copies it back to the native host window.
+            for project in getattr(getattr(window,'session',None),'windows',()):
+                if isinstance(project,QtWidgets.QWidget) and shiboken6.isValid(project):
+                    project.setWindowIcon(icon)
     settings = getattr(app, "_curve_settings", None)
     if isinstance(settings, QtWidgets.QWidget) and shiboken6.isValid(settings):
         settings.icon.setPixmap(icon.pixmap(settings.icon.size(), settings.icon.devicePixelRatioF()))
@@ -46,21 +55,27 @@ class SettingsWindow(QtWidgets.QDialog):
         title = QtWidgets.QLabel("设置"); title.setObjectName("settingsHeading"); side.addWidget(title)
         search = QtWidgets.QLineEdit(); search.setPlaceholderText("搜索设置"); side.addWidget(search)
         self.categories = QtWidgets.QListWidget(); self.categories.setObjectName("settingsCategories")
+        self.categories.setIconSize(QtCore.QSize(18, 18))
         self.categories.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.pages = QtWidgets.QStackedWidget(); self.pages.setObjectName("settingsContent")
-        from tailor.settings_pages import TITLES, build_pages
-        self.page_widgets = build_pages(self)
+        from tailor.settings_pages import build_pages
+        pages = build_pages(self)
+        self.page_titles = list(pages)
+        self.page_widgets = list(pages.values())
         from tailor.label_alignment import align_labels
-        for name, page in zip(TITLES, self.page_widgets):
+        for name, page in pages.items():
             align_labels(page)
             item = QtWidgets.QListWidgetItem(name); item.setSizeHint(QtCore.QSize(170, 38)); self.categories.addItem(item)
             scroll = QtWidgets.QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
-            scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOn); scroll.setWidget(page); self.pages.addWidget(scroll)
+            scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff if name == "绘图模板"
+                                               else QtCore.Qt.ScrollBarAlwaysOn)
+            scroll.setWidget(page); self.pages.addWidget(scroll)
         side.addWidget(self.categories, 1); root.addWidget(sidebar); root.addWidget(self.pages, 1)
-        from tailor.update_check import check_now
-        self.update_button = QtWidgets.QPushButton("检查更新")
-        self.update_button.clicked.connect(check_now)
-        side.addWidget(self.update_button)
+        updater = application_updater()
+        if updater is not None:
+            self.update_button = QtWidgets.QPushButton("检查更新", sidebar)
+            updater.bind_button(self.update_button)
+            side.addWidget(self.update_button)
         def filter_pages(text):
             for i in range(self.categories.count()): self.categories.item(i).setHidden(text not in self.categories.item(i).text())
             if self.categories.currentItem() and self.categories.currentItem().isHidden():
@@ -79,6 +94,12 @@ class SettingsWindow(QtWidgets.QDialog):
         from tailor.appearance import manager
         dark = manager().dark()
         selected, fg = ("#122a43", "#70b4ff") if dark else ("#e4edf9", "#246fc2")
+        if "AI 接入" in self.page_titles:
+            from tailor.settings_ai_icon import ai_icon
+
+            self.categories.item(self.page_titles.index("AI 接入")).setIcon(ai_icon(fg, "D"))
+        from tailor.ui_theme import action_icon
+        self.categories.item(self.page_titles.index("绘图模板")).setIcon(action_icon("drawing_templates", self, fg))
         self.setStyleSheet(f"QListWidget#settingsCategories {{border:0;background:transparent;padding:0;outline:0;}} QListWidget#settingsCategories::item {{border-radius:5px;padding:4px 8px;}} QListWidget#settingsCategories::item:selected {{background:{selected};color:{fg};}} QLabel#settingsHeading {{font-weight:600;font-size:16px;}} QLabel#settingsPageTitle {{font-weight:600;font-size:18px;}}")
 
 
@@ -88,8 +109,7 @@ def show_settings(about=False):
         app._curve_settings = SettingsWindow()
     dialog = app._curve_settings
     if about:
-        from tailor.settings_pages import TITLES
-        dialog.categories.setCurrentRow(TITLES.index('关于'))
+        dialog.categories.setCurrentRow(dialog.page_titles.index('关于'))
     else:
         dialog.categories.setCurrentRow(0)
     dialog.show()
@@ -218,8 +238,9 @@ def install_translations(app):
 
 def setup_menus(window):
     app = QtWidgets.QApplication.instance()
+    window.setWindowIcon(system_icon())
     window.menuBar().setNativeMenuBar(True)
-    window.projects.host.menuBar().setNativeMenuBar(True)
+    window.host.menuBar().setNativeMenuBar(True)
     if not getattr(app, "_curve_icon_bound", False):
         app.styleHints().colorSchemeChanged.connect(refresh_icon)
         app._curve_icon_bound = True
@@ -229,7 +250,6 @@ def setup_menus(window):
     action.setShortcut(QtGui.QKeySequence("Ctrl+,"))
     action.triggered.connect(lambda: show_settings())
     window.ui.menuFile.addAction(action)
-    window.ui.menuFile.insertAction(action, window.ui.actionCheck_for_updates)
     window._settings_action = action
     about = window.ui.actionAbout_Tailor
     about.setMenuRole(QtGui.QAction.AboutRole)

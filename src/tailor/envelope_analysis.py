@@ -1,7 +1,6 @@
 """Envelope and repeated-measurement adapters to installed SciPy/NumPy."""
 
 import numpy as np
-from scipy import interpolate, ndimage, signal
 
 ENVELOPES = [
     ("Hilbert振幅包络", "envelope_hilbert"),
@@ -15,6 +14,8 @@ def envelopes(x, y, method, options):
 
 
 def envelope_details(x, y, method, options):
+    from scipy import interpolate, ndimage, signal
+
     if len(x) < 4 or np.any(np.diff(x) <= 0):
         raise ValueError("包络要求至少4个点，X严格递增且无重复。")
     mode = options.get("envelope_output", "both")

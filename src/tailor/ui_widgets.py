@@ -1,6 +1,8 @@
 """Shared presentation widgets. Stored values and business signals stay intact."""
 
 from typing import ClassVar
+import sys
+from functools import lru_cache
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -27,6 +29,8 @@ class ColorButton(QtWidgets.QPushButton):
 
 
 class FontFamilyCombo(QtWidgets.QComboBox):
+    WINDOWS_COMMON: ClassVar[tuple] = ('Microsoft YaHei','Microsoft YaHei UI','DengXian','SimSun','SimHei','KaiTi','FangSong',
+                                     'Segoe UI','Arial','Times New Roman','Calibri','Cambria','Consolas','Courier New')
     ALIASES: ClassVar[dict] = {
         "sans-serif": "系统无衬线",
         "serif": "衬线字体",
@@ -42,7 +46,30 @@ class FontFamilyCombo(QtWidgets.QComboBox):
         "STHeiti": "华文黑体",
         "STKaiti": "华文楷体",
         "SimSong": "宋体（SimSong）",
+        "Microsoft YaHei": "微软雅黑",
+        "Microsoft YaHei UI": "微软雅黑 UI",
+        "DengXian": "等线",
+        "SimSun": "宋体",
+        "SimHei": "黑体",
+        "KaiTi": "楷体",
+        "FangSong": "仿宋",
     }
+
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        if sys.platform=='win32':
+            available=set(self.system_families())
+            self.addItems([f for f in self.WINDOWS_COMMON if f in available])
+            self.add_system_fonts()
+
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def system_families():
+        return tuple(QtGui.QFontDatabase.families())
+
+    def setEditable(self,editable):
+        super().setEditable(editable)
+        if self.completer():self.completer().setFilterMode(QtCore.Qt.MatchContains)
 
     def add_system_fonts(self):
         # Most graph editors remain hidden. Populate the potentially long OS
@@ -73,8 +100,8 @@ class FontFamilyCombo(QtWidgets.QComboBox):
 
     def _populate_system_fonts(self):
         existing = {self.itemData(i) for i in range(self.count())}
-        families = QtGui.QFontDatabase.families()
-        preferred = [f for f in self.ALIASES if f in families]
+        families = self.system_families()
+        preferred = [f for f in (self.WINDOWS_COMMON if sys.platform=='win32' else self.ALIASES) if f in families]
         for family in preferred + [f for f in families if f not in preferred]:
             if family not in existing:
                 self.addItem(family)
@@ -86,7 +113,8 @@ class FontFamilyCombo(QtWidgets.QComboBox):
 
     def addItems(self, texts):
         for text in texts:
-            self.addItem(text)
+            if sys.platform=='win32' and text.startswith(('PingFang','Heiti ','Songti ','Kaiti ')) and text not in self.system_families():continue
+            if self.findData(text)<0:self.addItem(text)
 
     def currentText(self):
         display = super().currentText()
@@ -108,7 +136,7 @@ class InspectorTabBar(QtWidgets.QTabBar):
 
 
 class InspectorTabs(QtWidgets.QTabWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, order_scope="plot"):
         super().__init__(parent)
         self.setObjectName("inspectorTabs")
         self.setTabBar(InspectorTabBar(self))
@@ -120,6 +148,25 @@ class InspectorTabs(QtWidgets.QTabWidget):
         self._width_timer.timeout.connect(self.fit_minimum_width)
         self.currentChanged.connect(lambda *args: self._width_timer.start(0))
         self.setMinimumWidth(380)
+        self._order_scope = order_scope
+        self._order_timer = QtCore.QTimer(self)
+        self._order_timer.setSingleShot(True)
+        self._order_timer.timeout.connect(self.configure_group_order)
+
+    def tabInserted(self, index):
+        super().tabInserted(index)
+        if hasattr(self, "_order_timer"):
+            self._order_timer.start(0)
+
+    def configure_group_order(self):
+        from tailor.fold_panel import FoldPanel
+        from tailor.inspector_order import PAGES
+
+        for index in range(self.count()):
+            page = self.tabText(index)
+            widget = self.widget(index)
+            if (self._order_scope, page) in PAGES and isinstance(widget, FoldPanel):
+                widget.set_order_page(self._order_scope, page)
 
     def addTab(self, widget, *args):
         index = super().addTab(widget, *args)

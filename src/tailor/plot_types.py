@@ -105,6 +105,28 @@ def geometry(x, y, mode):
     return x, y
 
 
+class ContinuousYMenu(QtWidgets.QMenu):
+    """A native menu with persistent activation for adding several Y columns."""
+
+    def activate_current(self, action):
+        if action is not None and action.isEnabled() and not action.isSeparator():
+            action.trigger()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == QtCore.Qt.LeftButton:
+            self.activate_current(self.actionAt(event.position().toPoint()))
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Space):
+            self.activate_current(self.activeAction())
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+
 class PlotTypePicker(QtWidgets.QWidget):
     def __init__(self, sheet, plot_button):
         super().__init__()
@@ -141,13 +163,33 @@ class PlotTypePicker(QtWidgets.QWidget):
         self.axis_grid = QtWidgets.QGridLayout()
         self.axis_grid.setContentsMargins(0,0,0,0)
         self.axis_grid.setHorizontalSpacing(8);self.axis_grid.setVerticalSpacing(7)
-        self.axis_grid.setColumnStretch(1,1)
+        self.axis_grid.setProperty("compactSpacing", 7)
+        self.axis_grid.setColumnStretch(2, 1)
         for index,(title,control) in enumerate((("作为X轴",self.x_display),("作为Y轴",self.y_display))):
             label=QtWidgets.QLabel(title);label.setProperty('fieldLabel',True)
             label.setFixedHeight(30)
             label.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
             self.axis_grid.addWidget(label,index,0,QtCore.Qt.AlignTop)
-            self.axis_grid.addWidget(control,index,1)
+            self.axis_grid.addWidget(control.take_add_button(), index, 1, QtCore.Qt.AlignTop)
+            self.axis_grid.addWidget(control, index, 2)
+        self.swap_axes = QtWidgets.QToolButton(self)
+        self.swap_axes.setProperty("inspectorHeight", 67)
+        self.swap_axes.setFixedSize(30, 67)
+        self.swap_axes.setStyleSheet(
+            "QToolButton {padding:0; min-height:65px; max-height:65px; min-width:28px; max-width:28px;}"
+        )
+        self.swap_axes.setIcon(icon("arrow-up-down", self.swap_axes))
+        self.swap_axes.setIconSize(QtCore.QSize(20, 20))
+        self.swap_axes.setToolTip("交换 X、Y 列（各选一列）")
+        self.swap_axes.setAccessibleName("交换 X、Y 列")
+        self.swap_axes.clicked.connect(self.swap_axis_columns)
+        self.row_numbers = QtWidgets.QPushButton("行号", self)
+        self.row_numbers.setCheckable(True)
+        self.row_numbers.setFixedHeight(30)
+        self.row_numbers.setToolTip("按工作表行号作 X 轴，不添加数据列")
+        self.row_numbers.toggled.connect(self.sync_roles)
+        self.axis_grid.addWidget(self.row_numbers, 0, 3, QtCore.Qt.AlignTop)
+        self.axis_grid.addWidget(self.swap_axes, 0, 4, 2, 1, QtCore.Qt.AlignTop)
         layout.addLayout(self.axis_grid)
         self.x_display.removeRequested.connect(lambda column: self.remove_column("X", column))
         self.y_display.removeRequested.connect(lambda column: self.remove_column("Y", column))
@@ -166,12 +208,27 @@ class PlotTypePicker(QtWidgets.QWidget):
             pass
         plot_button.clicked.connect(self.draw)
         self.draw_button = plot_button
+        self.filter_scope = None
+        self._draw_layout = layout
         self.choose("line")
         layout.addWidget(plot_button)
         plot_button.show()
         self.setStyleSheet(
             "QToolButton:hover {background:#dceaff; border-color:#448ad5;}"
         )
+
+    def set_filter_available(self, available):
+        if available and self.filter_scope is None:
+            from tailor.graph_controls import combo, row
+
+            self.filter_scope = combo([("全部行", False), ("可见行", True)])
+            self._filter_scope_row = row("绘图数据", self.filter_scope)
+            index = self._draw_layout.indexOf(self.draw_button)
+            self._draw_layout.insertWidget(index, self._filter_scope_row)
+        if self.filter_scope is not None:
+            self._filter_scope_row.setVisible(available)
+            if not available:
+                self.filter_scope.setCurrentIndex(0)
 
     def follow_selection(self,*args):
         if self._axis_loading:return
@@ -184,25 +241,43 @@ class PlotTypePicker(QtWidgets.QWidget):
         model=self.sheet.model;keys=list(model.columnLabels())
         roles=[model.column_metadata(i).get('role') for i in range(len(keys))]
         xs=[i for i,role in enumerate(roles) if role=='X']
+        row_numbers = self.row_numbers.isChecked()
+        excluded = {'XErr', 'YErr'} if row_numbers else {'X', 'XErr', 'YErr'}
         if self._axis_y_keys is not None:
             ys=[keys.index(key) for key in self._axis_y_keys if key in keys
-                and roles[keys.index(key)] not in {'X','XErr','YErr'}]
+                and roles[keys.index(key)] not in excluded]
             self._axis_y_keys=[keys[i] for i in ys]
         else:
             selected={c for block in self.sheet.selection.selection()
                       for c in range(block.left(),block.right()+1) if c<len(keys)}
-            ys=[i for i in sorted(selected) if roles[i] not in {'X','XErr','YErr'}]
+            ys=[i for i in sorted(selected) if roles[i] not in excluded]
             if not ys:ys=[i for i,role in enumerate(roles) if role=='Y']
-        self.x_display.set_items([(i,letters(i)) for i in xs])
+            if not ys and row_numbers and len(keys) == 1 and roles[0] not in excluded:
+                ys = [0]
+        self.x_display.set_items([] if row_numbers else [(i, letters(i)) for i in xs])
+        if row_numbers:
+            self.x_display.placeholder.hide()
         self.y_display.set_items([(i,letters(i)) for i in ys])
         self.x_display.set_available(i for i,role in enumerate(roles) if role not in {'X','XErr','YErr'})
-        self.y_display.set_available(i for i,role in enumerate(roles) if role not in {'X','XErr','YErr'} and i not in ys)
+        self.x_display.setEnabled(not row_numbers)
+        self.x_display.add_button.setEnabled(
+            not row_numbers and bool(self.x_display.available or self.x_display.add_menu.isVisible()))
+        self.y_display.set_available(i for i,role in enumerate(roles) if role not in excluded and i not in ys)
+        self.swap_axes.setEnabled(not row_numbers and len(xs) == len(ys) == 1)
         if hasattr(self,'draw_button'):
-            self.draw_button.setEnabled(self.isEnabled() and self.mode is not None and len(xs)==1 and bool(ys))
+            self.draw_button.setEnabled(self.isEnabled() and self.mode is not None
+                                        and (row_numbers or len(xs) == 1) and bool(ys))
 
     def axis_columns(self):
         return ([column for column,_ in self.x_display.items],
                 [column for column,_ in self.y_display.items])
+
+    def swap_axis_columns(self):
+        xs, ys = self.axis_columns()
+        if not self.row_numbers.isChecked() and len(xs) == len(ys) == 1:
+            x, y = xs[0], ys[0]
+            self._apply_axis_edit({x: "Y", y: "X"}, [self.sheet.model.columnLabel(x)],
+                                  "交换绘图 X、Y 列")
 
     def _apply_axis_edit(self,changes,ys,title):
         model=self.sheet.model;keys=list(model.columnLabels())
@@ -227,13 +302,13 @@ class PlotTypePicker(QtWidgets.QWidget):
         model=self.sheet.model;keys=list(model.columnLabels())
         if not 0<=column<len(keys):return
         current=model.column_metadata(column)['role']
-        if current in {'XErr','YErr'} or (role=='Y' and current=='X'):return
+        if current in {'XErr','YErr'} or (role=='Y' and current=='X' and not self.row_numbers.isChecked()):return
         ys=[keys[i] for i,_ in self.y_display.items]
         if role=='X':
             changes={i:'none' for i in range(len(keys)) if model.column_metadata(i)['role']=='X' and i!=column}
             changes[column]='X';ys=[key for key in ys if key!=keys[column]]
         else:
-            changes={column:'Y'}
+            changes={} if current == 'X' else {column:'Y'}
             if keys[column] not in ys:ys.append(keys[column])
         self._apply_axis_edit(changes,ys,'设置绘图 X 列' if role=='X' else '添加绘图 Y 列')
 
@@ -263,7 +338,10 @@ class PlotTypePicker(QtWidgets.QWidget):
         waiting='、' in self.y_display.text()
         if waiting:QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         try:
-            plot = owner.ask_and_create_plot_tab(columns=self.axis_columns())
+            visible = self.filter_scope is not None and self.filter_scope.currentData()
+            options = {"worksheet_filters": self.sheet.worksheet_operations.rules} if visible else {}
+            plot = owner.ask_and_create_plot_tab(columns=self.axis_columns(),
+                                                row_numbers=self.row_numbers.isChecked(), **options)
         finally:
             if waiting:QtWidgets.QApplication.restoreOverrideCursor()
             owner._drawing_mode = None
@@ -271,16 +349,22 @@ class PlotTypePicker(QtWidgets.QWidget):
         if plot is None:
             return
         sources = list(plot.model._plots) if plot.presentation.multi else [plot]
+        styles_changed = False
         for source in sources:
             if source.curve_style.mode != self.mode:
                 apply_style(source, replace(source.curve_style, mode=self.mode))
+                styles_changed = True
             if plot.presentation.multi:
                 info = plot.model._plots[source]
-                info.style = source.curve_style.to_dict()
-        if plot.presentation.multi:
+                info.style = {**(info.style or source.curve_style.to_dict()), "mode": self.mode}
+        if plot.presentation.multi and styles_changed:
             plot.draw_plot()
+        template_name = getattr(self.sheet, "_graph_template_name", "")
+        if not template_name:
+            return
         from tailor.workflow_templates import apply_graph_template, store
-        template = store('graphs').get(getattr(self.sheet, '_graph_template_name', ''))
+
+        template = store("graphs").get(template_name)
         if template:
             try:
                 apply_graph_template(plot, template)
@@ -296,6 +380,7 @@ class RolePickerRow(QtWidgets.QWidget):
     def __init__(self,role,model=None):
         super().__init__()
         self.role,self.model=role,model
+        self._add_inside = True
         self.items=[];self.available=[];self._buttons={}
         self.setMinimumWidth(0)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Fixed)
@@ -316,11 +401,20 @@ class RolePickerRow(QtWidgets.QWidget):
         self.add_button.setFixedSize(30,30)
         self.add_button.setToolTip(f'添加{role}列');self.add_button.setAccessibleName(f'添加{role}列')
         self.add_button.setStyleSheet('QToolButton {padding:0;min-height:28px;max-height:28px;min-width:28px;max-width:28px;}')
-        self.add_menu=QtWidgets.QMenu(self.add_button)
+        self.add_menu=(ContinuousYMenu if role=='Y' else QtWidgets.QMenu)(self.add_button)
         self.add_menu.aboutToShow.connect(self.populate_menu)
+        self.add_menu.aboutToHide.connect(lambda: self.add_button.setEnabled(bool(self.available)))
+        self._menu_refresh = QtCore.QTimer(self)
+        self._menu_refresh.setSingleShot(True)
+        self._menu_refresh.timeout.connect(self.refresh_open_menu)
         self.add_button.clicked.connect(lambda:self.add_menu.popup(self.add_button.mapToGlobal(QtCore.QPoint(0,self.add_button.height()))))
         layout.addWidget(self.chips,1);layout.addWidget(self.add_button,0,QtCore.Qt.AlignTop)
         self.set_items([])
+
+    def take_add_button(self):
+        self._add_inside = False
+        self.layout().removeWidget(self.add_button)
+        return self.add_button
 
     def text(self):
         return '、'.join(letter for _,letter in self.items) or '—'
@@ -366,7 +460,8 @@ class RolePickerRow(QtWidgets.QWidget):
         for button in self._buttons.values():
             button.setFixedWidth(max(30,button.fontMetrics().horizontalAdvance(button.text())+18))
         margins=self.layout().contentsMargins()
-        available=max(30,self.width()-self.add_button.width()-max(0,self.layout().spacing())-margins.left()-margins.right())
+        add_width = self.add_button.width() + max(0, self.layout().spacing()) if self._add_inside else 0
+        available = max(30, self.width() - add_width - margins.left() - margins.right())
         height=max(30,self.chip_layout.heightForWidth(available))
         if self.height()!=height:self.setFixedHeight(height)
         # Measure and arrange with the same post-polish spacing/width. A stale
@@ -383,8 +478,21 @@ class RolePickerRow(QtWidgets.QWidget):
 
     def set_available(self,columns):
         visible=set(__import__('tailor.choice_catalog',fromlist=['visible_columns']).visible_columns(self.model)) if self.model is not None else None
-        self.available=[c for c in columns if visible is None or self.column_key(c) in visible]
-        self.add_button.setEnabled(bool(self.available))
+        available = [c for c in columns if visible is None or self.column_key(c) in visible]
+        if self.role == 'Y' and self.add_menu.isVisible() and available != self.available:
+            self._menu_refresh.start(0)
+        self.available = available
+        self.add_button.setEnabled(bool(self.available) or self.add_menu.isVisible())
+
+    def refresh_open_menu(self):
+        if not self.add_menu.isVisible():
+            return
+        previous = self.add_menu.activeAction()
+        index = self.add_menu.actions().index(previous) if previous is not None else 0
+        self.populate_menu()
+        actions = self.add_menu.actions()
+        if self.available:
+            self.add_menu.setActiveAction(actions[min(index, len(actions) - 1)])
 
     def populate_menu(self):
         from tailor.column_titles import letters,display

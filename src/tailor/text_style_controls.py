@@ -60,7 +60,7 @@ class TextSelectionFrame(QtCore.QObject):
         if self.key == "legend":
             target = self.plot.presentation.legend_item
             bounds = target.sceneBoundingRect() if target.isVisible() else None
-        elif self.key.startswith(("legend-text:", "legend-sample:")):
+        elif self.key.startswith(("legend-text:", "legend-sample:", "legend-row:")):
             kind, key = self.key.split(":", 1)
             pair = next(
                 (
@@ -71,8 +71,8 @@ class TextSelectionFrame(QtCore.QObject):
                 None,
             )
             if pair:
-                target = pair[1] if kind == "legend-text" else pair[0]
-                bounds = target.sceneBoundingRect()
+                sample, label = (item.sceneBoundingRect() for item in pair)
+                bounds = sample.united(label) if kind == 'legend-row' else label if kind == 'legend-text' else sample
         else:
             is_line = self.key.startswith("axis:")
             prefix = self.key.split(":", 1)[1] if is_line else self.key.split("_", 1)[0]
@@ -177,6 +177,7 @@ def native_font(spec):
 
 def apply_text_styles(plot):
     from tailor.text_accents import install_vector_objects
+    from tailor.axis_display import axis_display
     style, p = plot.curve_style, plot.presentation
     for prefix, side in (
         ("x", "bottom"),
@@ -199,12 +200,13 @@ def apply_text_styles(plot):
         )
         # Preserve the rich-text engine, but do not repeatedly reparse an
         # unchanged document during data/range/style synchronization.
-        signature=(label,dict(title),p.axes[prefix]['title_visible'],ink(title['color']))
+        show_title = axis_display(p.axes[prefix])[3]
+        signature=(label,dict(title),show_title,ink(title['color']))
         cached=getattr(axis.label,'_curve_styled_text',None)
         if cached and cached[0]==signature and cached[1]==axis.label.toHtml():continue
         axis.label.document().setDefaultFont(native_font(title))
         axis.setLabel(
-            styled_html(label, title) if p.axes[prefix]["title_visible"] else "",
+            styled_html(label, title) if show_title else "",
             units="",
             **{
                 "font-size": f"{title['size']}pt",
@@ -218,7 +220,9 @@ def apply_text_styles(plot):
         apply_weight(axis.label.document(),title)
         if install_vector_objects(axis.label.document()):
             axis.label.document().adjustSize()
-            axis.resizeEvent()
+        axis.resizeEvent()
+        if hasattr(plot, 'text_drag'):
+            plot.text_drag.restore_label(prefix, axis.label, native_position=True)
         axis.label._curve_styled_text=(signature,axis.label.toHtml())
     from tailor.legend_entries import reconcile
 
@@ -306,18 +310,20 @@ def reveal_section(plot, page, title):
 
 def connect_font_controls(plot):
     # Reuse the scene picking path, with editors owned by their functional page.
-    hidden = QtWidgets.QWidget(plot)
-    hidden.setLayout(plot.font_form)
-    hidden.hide()
-    plot._legacy_font_controls = hidden
-    # Keep the compatibility editor coherent when older integrations still use
-    # it. Empty input must never replace a valid stored family.
-    plot.style_family.lineEdit().editingFinished.connect(
-        lambda: sync_font_controls(plot) if not plot.style_family.currentText().strip() else None
-    )
+    if hasattr(plot, 'font_form'):
+        hidden = QtWidgets.QWidget(plot)
+        hidden.setLayout(plot.font_form)
+        hidden.hide()
+        plot._legacy_font_controls = hidden
+        plot.style_family.lineEdit().editingFinished.connect(
+            lambda: sync_font_controls(plot) if not plot.style_family.currentText().strip() else None
+        )
+    if getattr(plot, '_font_scene_connected', False):
+        return
+    plot._font_scene_connected = True
     plot.text_selection = TextSelectionFrame(plot)
 
-    def select(event):
+    def select(event, *, legend_position=None):
         from tailor.point_inspector import point_active
         if point_active(plot):return
         if getattr(getattr(plot, 'curve_selection', None), '_handled_click', None) is event:
@@ -326,13 +332,13 @@ def connect_font_controls(plot):
         if picking(plot):
             return
         from tailor.graph_focus import is_inset_event
-        if is_inset_event(plot, event):
+        if legend_position is None and is_inset_event(plot, event):
             return
-        if hasattr(plot, "annotations") and plot.annotations.blocks_point(event):
+        if legend_position is None and hasattr(plot, "annotations") and plot.annotations.blocks_point(event):
             return
         if event.button() != QtCore.Qt.LeftButton or not hasattr(plot, "axis_controls"):
             return
-        pos = event.scenePos()
+        pos = event.scenePos() if legend_position is None else legend_position
         if getattr(plot,'_inset_parent',None) is not None:
             from tailor.graph_focus import inset_contains
             if not inset_contains(getattr(plot,'_inset_extras',None),pos):return
@@ -355,30 +361,40 @@ def connect_font_controls(plot):
                 plot.annotations.changed.emit()
                 plot.annotations.redraw()
 
+        if legend_position is not None and not any(
+            key and label.sceneBoundingRect().contains(pos)
+            for key, _, label in legend_rows(plot)
+        ):
+            return False
         if legend.isVisible() and legend.sceneBoundingRect().contains(pos):
             clear_other()
             reveal_section(plot, plot.preferences.graph, "图例")
-            for sample, label in legend.items:
-                key = getattr(sample.item, "_legend_key", None)
-                if label.sceneBoundingRect().contains(pos):
+            for (key, _, label), (sample, _) in zip(legend_rows(plot), legend.items):
+                if key and label.sceneBoundingRect().contains(pos):
                     plot.legend_controls.select_entry(key)
                     plot.text_selection.select("legend-text:" + key)
                     plot.preferences.select_font(
                         plot.legend_controls.editor,
                         plot.legend_controls.target.currentText(),
                     )
-                    if event.double():
+                    if legend_position is not None or event.double():
                         plot.preferences.open_font()
-                    return
+                    return True
+                if legend_position is not None:
+                    continue
                 if sample.sceneBoundingRect().contains(pos):
                     plot.legend_controls.select_entry(key)
                     plot.text_selection.select("legend-sample:" + key)
                     plot.preferences.select_curve("legend", key, event.double())
                     return
+            if legend_position is not None:
+                return False
             plot.legend_controls.select_entry("__all__")
             plot.text_selection.select("legend")
             plot.preferences.select_curve("legend_all", None)
             return
+        if legend_position is not None:
+            return False
         for prefix, side in (
             ("x", "bottom"),
             ("y", "left"),
@@ -462,9 +478,16 @@ def connect_font_controls(plot):
 def export_font_families(family):
     """Keep the selected face, with installed CJK fallback for missing glyphs."""
     from matplotlib import font_manager
+    import sys
 
     available = {font.name for font in font_manager.fontManager.ttflist}
-    for fallback in ("PingFang SC", "Heiti SC", "Noto Sans CJK SC", "Arial Unicode MS"):
-        if fallback in available and fallback != family:
-            return [family, fallback]
-    return [family]
+    generic = {'sans-serif', 'serif', 'monospace', 'cursive', 'fantasy'}
+    families = [family] if family in available or family in generic else []
+    candidates = (('Microsoft YaHei', 'SimHei', 'SimSun') if sys.platform == 'win32'
+                  else ('PingFang SC', 'Heiti SC'))
+    for fallback in (*candidates, 'Noto Sans CJK SC', 'Arial Unicode MS'):
+        if fallback in available:
+            if fallback not in families:
+                families.append(fallback)
+            break
+    return families or ['DejaVu Sans']

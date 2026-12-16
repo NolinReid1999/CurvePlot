@@ -1,5 +1,6 @@
 """Validated application options; keep project presentation in project files."""
 from PySide6 import QtCore, QtWidgets
+from tailor.inspector_order import ORDER_KEY
 
 SCHEMA = {
     'recovery/enabled': (bool, True, None),
@@ -15,6 +16,7 @@ SCHEMA = {
     'project/directory': (str, '', None),
     'undo/entries': (int, 1000, (20, 10000)),
     'undo/mib': (int, 128, (32, 2048)),
+    ORDER_KEY: (str, '{}', None),
 }
 
 

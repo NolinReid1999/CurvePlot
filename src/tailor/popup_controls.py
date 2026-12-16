@@ -56,10 +56,17 @@ def round_popup(widget):
     dark = manager().dark()
     bg, edge = ("#000000", "#30343a") if dark else ("#ffffff", "#d5dce5")
     widget.setObjectName("roundedChoicePopup")
-    widget.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
+    import sys
+    native_windows = sys.platform == 'win32'
+    # Qt's Windows popup backing store can paint transparent rounded corners
+    # black. Use an opaque, shadow-free native rectangle on this platform.
+    if native_windows and not widget.testAttribute(QtCore.Qt.WA_WState_Created):
+        widget.setWindowFlag(QtCore.Qt.NoDropShadowWindowHint, True)
+    widget.setAttribute(QtCore.Qt.WA_TranslucentBackground, not native_windows)
+    widget.setProperty('choiceRadius', 0 if native_windows else 8)
     if isinstance(widget, QtWidgets.QFrame):
         widget.setFrameShape(QtWidgets.QFrame.NoFrame)
-    css = f"QWidget#roundedChoicePopup {{ background: {bg}; border: 1px solid {edge}; border-radius: 8px; padding: 4px; }}"
+    css = f"QWidget#roundedChoicePopup {{ background: {bg}; border: 1px solid {edge}; border-radius: {0 if native_windows else 8}px; padding: 4px; }}"
     if isinstance(widget,QtWidgets.QMenu):
         for action in widget.actions():
             if action.isSeparator() and action.text():
@@ -247,6 +254,10 @@ def configure_combo(combo):
     view.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
     combo.setMaxVisibleItems(30)
     combo.setView(view)
+    # Windows creates the native popup during Show. Set translucency before
+    # that point; changing its native window attributes in showEvent can hide
+    # it before the deferred width calculation runs.
+    round_popup(view.window())
 
 
 def paint_combo(combo):
@@ -336,11 +347,15 @@ def paint_choice_button(button):
 
 
 class PopupPolicy(QtCore.QObject):
-    def eventFilter(self, watched, event):
-        if not valid_event(event, 'PopupPolicy'):
-            return True
-        kind=event.type()
-        if kind not in (QtCore.QEvent.Paint,QtCore.QEvent.Show,QtCore.QEvent.Resize,QtCore.QEvent.Polish,QtCore.QEvent.StyleChange):return False
+    event_types = frozenset((QtCore.QEvent.Paint, QtCore.QEvent.Show,
+                            QtCore.QEvent.Resize, QtCore.QEvent.Polish, QtCore.QEvent.StyleChange))
+
+    def eventFilter(self, watched, event, kind=None):
+        if kind is None:
+            if not valid_event(event, 'PopupPolicy'):
+                return True
+            kind = event.type()
+        if kind not in self.event_types:return False
         if (kind in (QtCore.QEvent.Show,QtCore.QEvent.StyleChange)
                 and isinstance(watched,QtWidgets.QLabel) and watched.property('choiceSection')):
             style_section_label(watched)
@@ -376,7 +391,8 @@ class PopupPolicy(QtCore.QObject):
             )
             painter.setBrush(QtGui.QColor("#000000" if dark else "#ffffff"))
             painter.drawRoundedRect(
-                QtCore.QRectF(watched.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8
+                QtCore.QRectF(watched.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+                watched.property('choiceRadius') or 0, watched.property('choiceRadius') or 0
             )
             painter.end()
             return True
@@ -412,6 +428,5 @@ def install_popup_policy(window):
     app = QtWidgets.QApplication.instance()
     if not hasattr(app, "_popup_policy"):
         app._popup_policy = PopupPolicy(app)
-        app.installEventFilter(app._popup_policy)
-    for combo in window.findChildren(QtWidgets.QComboBox):
-        configure_combo(combo)
+        from tailor.application_events import install
+        install(app._popup_policy, PopupPolicy.event_types)

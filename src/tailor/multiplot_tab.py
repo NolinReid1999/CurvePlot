@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pyqtgraph as pg
 from pyqtgraph import ColorButton
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 from tailor.graph_defaults import derived_width
 
 from tailor.appearance import ink
@@ -62,6 +62,7 @@ class MultiPlotTab(QtWidgets.QWidget):
         self._inspector_initializing = defer_inspector
         self.model = MultiPlotModel(x_label, y_label)
         self._plots = {}
+        self._plot_colors = {}
         from tailor.graph_defaults import new_style
 
         self.curve_style = new_style()
@@ -86,6 +87,9 @@ class MultiPlotTab(QtWidgets.QWidget):
         self._source_timer.setSingleShot(True)
         self._source_timer.setInterval(80)
         self._source_timer.timeout.connect(self.draw_plot)
+        self._fit_refresh_timer = QtCore.QTimer(self, interval=0, singleShot=True)
+        self._fit_refresh_timer.timeout.connect(self.refresh_fit_results)
+        self.inspector_ready.connect(self.queue_fit_refresh)
         self.finish_ui()
         self.refresh_ui()
         self.connect_ui_events()
@@ -96,6 +100,10 @@ class MultiPlotTab(QtWidgets.QWidget):
 
     def queue_source_draw(self):
         self._source_timer.start()
+
+    def queue_fit_refresh(self):
+        if not getattr(self.main_window, "_fit_busy", False):
+            self._fit_refresh_timer.start()
 
     def finish_ui(self) -> None:
         """Finish some final UI stuff from code."""
@@ -129,9 +137,11 @@ class MultiPlotTab(QtWidgets.QWidget):
         self.update_axis_settings_from_model()
         self.update_plots_ui()
         self.rebuild_plot_selection_ui()
-        required = {source for source,info in self.model._plots.items() if info.visible}
-        stale = self._source_timer.isActive() or any(getattr(source,'_source_changed',True) for source in self.model._plots)
-        if not activation or stale or set(self._series) != required:
+        from tailor.fit_workflow import has_visible_fit
+        required = {source for source, info in self.model._plots.items()
+                    if info.visible or has_visible_fit(source)}
+        stale = self._source_timer.isActive() or any(source._source_timer.isActive() for source in self.model._plots)
+        if (not activation or stale or set(self._series) != required) and (required or not self._inspector_initializing):
             self.draw_plot()
         if hasattr(self, "curve_manager"):
             self.curve_manager.refresh()
@@ -154,6 +164,16 @@ class MultiPlotTab(QtWidgets.QWidget):
             plots (list[PlotTab]): the plots to be added to the UI.
         """
         for plot, color in zip(plots, self._color):
+            import sys
+            if sys.platform == 'win32':
+                # The visible inspector owns the modern curve selector. Retain
+                # the legacy catalog, colors and source subscriptions without
+                # creating a discarded checkbox row for every source document.
+                self._plots[plot] = None
+                self._plot_colors[plot] = QtGui.QColor(color).name()
+                plot.data_refreshed.connect(self.queue_source_draw)
+                plot.labels_refreshed.connect(self.refresh_labels)
+                continue
             is_enabled = CheckButton(plot.name)
             is_enabled.setObjectName("is_enabled_checkbox")
             plot_label = QtWidgets.QLineEdit(plot.name)
@@ -193,7 +213,9 @@ class MultiPlotTab(QtWidgets.QWidget):
             widget = self._plots.pop(plot)
             # FIXME: removeWidget does nothing?!
             # self.ui.plot_selection_layout.removeWidget(widget)
-            widget.deleteLater()
+            self._plot_colors.pop(plot, None)
+            if widget is not None:
+                widget.deleteLater()
 
     def rebuild_plot_selection_ui(self) -> None:
         """Build up list of plots.
@@ -205,6 +227,8 @@ class MultiPlotTab(QtWidgets.QWidget):
         """
         for idx, plot in enumerate(self.main_window.get_plots()):
             widget = self._plots[plot]
+            if widget is None:
+                continue
             # force an update on the plot name
             checkbox = widget.findChild(QtWidgets.QAbstractButton, "is_enabled_checkbox")
             checkbox.setText(plot.name)
@@ -241,7 +265,7 @@ class MultiPlotTab(QtWidgets.QWidget):
 
     def add_plot(self, plot: PlotTab) -> None:
         widget = self._plots.get(plot)
-        color = widget.findChild(pg.ColorButton, "plot_color").color().name() if widget is not None else plot.curve_style.color
+        color = widget.findChild(pg.ColorButton, "plot_color").color().name() if widget is not None else self._plot_colors.get(plot, plot.curve_style.color)
         if not self.model.uses_plot(plot):
             from tailor.series_colors import next_colour, occupied
             if color in occupied(self):
@@ -288,23 +312,27 @@ class MultiPlotTab(QtWidgets.QWidget):
 
     def _draw_plot_items(self):
         """Reuse source PlotModels, caching native items instead of clearing scene."""
-        active = {p for p, i in self.model._plots.items() if i.visible}
+        from tailor.fit_workflow import has_visible_fit
+        active = {source for source, info in self.model._plots.items()
+                  if info.visible or has_visible_fit(source)}
         for source in list(self._series):
             info = self.model.get_plot_info(source)
             expected = self.presentation.box_for(info) if info else None
             series = self._series[source]
             if source not in active or series["box"] is not expected:
-                for item in (series["data"], series["fit"]):
+                for name in ("data", "fit", "parameter_preview"):
+                    item = series.get(name)
+                    if item is None:
+                        continue
                     if series["box"] is self.ui.plot_widget.getViewBox():
                         self.ui.plot_widget.removeItem(item)
                     else:
                         series["box"].removeItem(item)
                 series["errors"].close()
                 del self._series[source]
-        legend = self.presentation.legend_item
-        legend.clear()
+        source_data = {}
         for source, info in self.model._plots.items():
-            if not info.visible:
+            if source not in active:
                 continue
             key = "right" if info.axis == "right" else "y"
             box = self.presentation.box_for(info)
@@ -329,10 +357,18 @@ class MultiPlotTab(QtWidgets.QWidget):
                     "errors": ErrorItems(box),
                 }
             series = self._series[source]
+            series["data"].setVisible(info.visible)
+            if not info.visible:
+                series["errors"].x.hide()
+                series["errors"].y.hide()
+                continue
             try:
                 x, y, ex, ey = self.source_values(source)
             except (KeyError, ValueError):
+                source_data[source] = None
                 x = y = ex = ey = np.array([])
+            else:
+                source_data[source] = (x, y, ex, ey)
             series['data']._curve_source_count=len(x)
             style = CurveStyle(**info.style) if info.style else source.curve_style
             from tailor.appearance import ink
@@ -351,6 +387,8 @@ class MultiPlotTab(QtWidgets.QWidget):
 
             advanced_bar = getattr(source, '_advanced_bar', False)
             gx, gy = geometry(x, y, 'line' if advanced_bar else style.mode)
+            from tailor.marker_display import configure_line_display
+            configure_line_display(series['data'],gx)
             series["data"].setLogMode(xlog, ylog)
             series["data"].setData(
                 gx,
@@ -364,10 +402,12 @@ class MultiPlotTab(QtWidgets.QWidget):
                 symbolBrush=ink(info.color),
                 connect="finite",
             )
+            from dataclasses import replace
             from tailor.line_styles import apply_curve_extras
 
+            style = replace(style, color=info.color)
+
             if advanced_bar:
-                from dataclasses import replace
                 apply_curve_extras(series['data'], replace(style,mode='line',fill=False,step_mode=False))
                 series['data'].hide()
             else:
@@ -384,37 +424,39 @@ class MultiPlotTab(QtWidgets.QWidget):
             )
             if advanced_bar:
                 series['errors'].x.hide();series['errors'].y.hide()
-            legend.addItem(series["data"], __import__("tailor.column_titles",fromlist=["remark"]).remark(source.data_sheet.model,source.model.y_col))
-        self.update_fit_items()
+        return source_data
+
+    def _finish_plot_items(self):
+        self.update_fit_items(update_legend=False)
+        legend = self.presentation.legend_item
         legend.clear()
         for source, info in self.model._plots.items():
             if source not in self._series:
                 continue
             series = self._series[source]
             label = source.model.legend_label or __import__("tailor.column_titles",fromlist=["remark"]).remark(source.data_sheet.model,source.model.y_col)
-            legend.addItem(series["data"], label)
-            if series["fit"].xData is not None and len(series["fit"].xData):
+            if info.visible:
+                legend.addItem(series["data"], label)
+            if series["fit"].isVisible() and series["fit"].xData is not None and len(series["fit"].xData):
                 record = next(
                     (r for r in source.fit_records if r["id"] == source.active_fit_id),
                     None,
                 )
                 stale = source.model.best_fit is None and record and record["stale"]
-                legend.addItem(
-                    series["fit"], (record["name"] if record else label + "拟合")
-                    + (" · 已过期" if stale else "")
-                )
+                caption=(label+' · 拟合预览' if getattr(source,'_variant_fit_result',None) is not None else
+                         (record['name'] if record else label+'拟合')+(' · 已过期' if stale else ''))
+                legend.addItem(series['fit'],caption)
         from tailor.fit_workflow import mirror_results
         mirror_results(self)
         self.apply_curve_style(self.curve_style, dirty=False)
         if hasattr(self, "curve_selection"):
             self.curve_selection.bind()
 
-    def update_fit_items(self):
-        xlimits = physical(
-            self.ui.plot_widget.viewRange()[0], self.presentation.axes["x"]
-        )
+    def update_fit_items(self, *, update_legend=True):
         for source, series in self._series.items():
-            if source.model.best_fit is None and not source.fit_records:
+            self.sync_parameter_preview(source)
+            preview=getattr(source,'_variant_fit_result',None)
+            if source.model.best_fit is None and not source.fit_records and not preview:
                 series["fit"].setData([],[])
                 continue
             info = self.model.get_plot_info(source)
@@ -424,8 +466,12 @@ class MultiPlotTab(QtWidgets.QWidget):
                 series["box"].viewRange()[0], self.presentation.axes[xkey]
             )
             low, high = source.get_fit_curve_x_limits_for_range(*xlimits)
-            x = np.linspace(low, high, NUM_POINTS)
+            from tailor.fit_presets import fit_curve_grid
+
+            x = fit_curve_grid(low, high, preview if preview is not None else source.model.best_fit,
+                               options=source.model.fit_options)
             y = source.model.evaluate_best_fit(x)
+            if preview is not None:y=preview.eval(**{source.model.x_col:x})
             stale = False
             if y is None:
                 record = next(
@@ -442,7 +488,7 @@ class MultiPlotTab(QtWidgets.QWidget):
                     self.presentation.axes[key]["log"],
                 )
                 active_record=next((r for r in source.fit_records if r['id']==source.active_fit_id),{})
-                series['fit'].setVisible(info.visible and not active_record.get('hidden',False))
+                series['fit'].setVisible(preview is not None or not active_record.get('hidden', False))
                 from tailor.series_colors import fit_colour
                 series["fit"].setData(
                     x,
@@ -450,26 +496,91 @@ class MultiPlotTab(QtWidgets.QWidget):
                     pen=pg.mkPen(
                         ink(fit_colour(self,source,source.active_fit_id)),
                         width=derived_width(self),
-                        style=QtCore.Qt.DashLine if stale else QtCore.Qt.SolidLine,
+                        style=QtCore.Qt.DashLine if stale or preview else QtCore.Qt.SolidLine,
                     ),
                     connect="finite",
                 )
+                if not update_legend:
+                    continue
                 # During zoom, update existing fit items without adding duplicate labels.
                 legend = self.presentation.legend_item
-                if not any(
-                    getattr(sample, '_source_item', sample.item) is series["fit"] for sample, label in legend.items
-                ):
-                    legend.addItem(
-                        series["fit"],
-                        (active_record["name"] if active_record else source.model.get_y_col_name() + "拟合")
-                        + (" · 已过期" if stale else ""),
-                    )
+                caption=(source.model.get_y_col_name()+' · 拟合预览' if preview is not None else
+                         (active_record['name'] if active_record else source.model.get_y_col_name()+'拟合')+(' · 已过期' if stale else ''))
+                existing=next((label for sample,label in legend.items if getattr(sample,'_source_item',sample.item) is series['fit']),None)
+                if existing is None:legend.addItem(series['fit'],caption)
+                else:existing.setText(caption)
+
+    def refresh_source_stroke(self, source):
+        """Apply a stroke edit without replacing unchanged sample buffers."""
+        series = self._series.get(source)
+        info = self.model.get_plot_info(source)
+        if series is None or info is None or getattr(source, '_advanced_bar', False):
+            return False
+        style = CurveStyle(**info.style) if info.style else source.curve_style
+        from tailor.line_styles import curve_pen, apply_curve_extras
+        from tailor.appearance import ink
+        series['data'].setPen(None if style.mode == 'scatter' else
+                              curve_pen(info.color, style.line_width, style.line_style))
+        series['data'].setSymbolPen(ink(info.color))
+        apply_curve_extras(series['data'], style)
+        config = info.errors
+        pen = pg.mkPen(config.get('color') or ink(info.color), width=config.get('width', 1.0))
+        series['errors'].x.setData(pen=pen)
+        series['errors'].y.setData(pen=pen)
+        # Legend samples refer to these same items; preserve labels, overrides,
+        # spacing and selection instead of reconstructing the legend.
+        for sample, _ in self.presentation.legend_item.items:
+            sample.update()
+        if hasattr(self, 'curve_selection'):
+            self.curve_selection.refresh()
+        self.presentation.apply_legend()
+        return True
+
+    def sync_parameter_preview(self, source):
+        series = self._series.get(source)
+        if series is None:
+            return
+        item = series.get("parameter_preview")
+        # A source cannot have an active parameter preview until its own
+        # controls have opened. Reading the lazy attribute creates them.
+        reference = source.__dict__.get("initial_param_plot")
+        if reference is None:
+            if item is not None:
+                item.clear()
+            return
+        x, y = reference.getOriginalDataset()
+        if x is None or not len(x):
+            if item is not None:
+                item.clear()
+            return
+        if item is None:
+            item = pg.PlotDataItem(pen=reference.opts["pen"])
+            item.setZValue(reference.zValue())
+            series["box"].addItem(item, ignoreBounds=True)
+            series["parameter_preview"] = item
+        info = self.model.get_plot_info(source)
+        axes = self.presentation.axes
+        item.setLogMode(axes["top" if info.x_axis == "top" else "x"]["log"],
+                        axes["right" if info.axis == "right" else "y"]["log"])
+        item.setData(x, y, connect="finite")
 
     def draw_plot(self):
+        # One redraw can request samples for series, bounds and fit overlays.
+        # Share those reads only inside this synchronous pass: the next edit,
+        # undo, transform or source refresh always starts with fresh values.
+        previous = getattr(self, '_draw_value_cache', None)
+        self._draw_value_cache = {} if previous is None else previous
+        try:
+            self._draw_plot_pass()
+        finally:
+            if previous is None:
+                del self._draw_value_cache
+
+    def _draw_plot_pass(self):
         right_range=self._remembered_right_range
-        self._draw_plot_items()
+        source_data = self._draw_plot_items()
         if self._remembered_x_range is None:
-            self.update_limits()
+            self.update_limits(source_data=source_data, update_fits=False)
             # A right-Y-only pan/zoom does not emit the main X-range signal.
             # Preserve it across queued source/metadata draws too.
             if right_range is not None:
@@ -491,7 +602,10 @@ class MultiPlotTab(QtWidgets.QWidget):
                     )
             finally:
                 self._block_range_signal = False
+        self._finish_plot_items()
         self.presentation.apply_axes()
+        if hasattr(self, "preferences"):
+            self.preferences.refresh_targets()
         if hasattr(self, "point_inspector"):
             self.point_inspector.invalidate()
         if hasattr(self, "extras"):
@@ -508,10 +622,11 @@ class MultiPlotTab(QtWidgets.QWidget):
         for source,info in self.model._plots.items():
             info.label=display(source.data_sheet.model,source.model.y_col)
             series=self._series.get(source)
-            if series is None or not info.visible:
+            if series is None:
                 continue
             label=source.model.legend_label or remark(source.data_sheet.model,source.model.y_col)
-            legend.addItem(series["data"],label)
+            if info.visible:
+                legend.addItem(series["data"], label)
             if series["fit"].isVisible() and series["fit"].xData is not None:
                 record=next((r for r in source.fit_records if r['id']==source.active_fit_id),None)
                 legend.addItem(series["fit"],record['name'] if record else label+'拟合')
@@ -536,7 +651,17 @@ class MultiPlotTab(QtWidgets.QWidget):
 
     def refresh_fit_results(self):
         """Refresh only fit items and labels after an explicit fit command."""
-        if getattr(self,'_graph_disposed',False) or getattr(self,'_refreshing_fit_results',False):
+        if (getattr(self, '_inspector_initializing', False)
+                or getattr(self,'_graph_disposed',False)
+                or getattr(self,'_refreshing_fit_results',False)):
+            return
+        self._fit_refresh_timer.stop()
+        from tailor.fit_workflow import has_visible_fit
+
+        required = {source for source, info in self.model._plots.items()
+                    if info.visible or has_visible_fit(source)}
+        if required != set(self._series):
+            self.draw_plot()
             return
         self._refreshing_fit_results=True
         try:
@@ -561,8 +686,14 @@ class MultiPlotTab(QtWidgets.QWidget):
         self.update_fit_items()
 
     def source_values(self, source):
+        cache = getattr(self, '_draw_value_cache', None)
+        if cache is not None and source in cache:
+            return cache[source]
         if getattr(self, '_inset_parent', None) is None:
-            return source.model.get_data()
+            values = source.model.get_data()
+            if cache is not None:
+                cache[source] = values
+            return values
         import copy
 
         model = copy.copy(source.model)
@@ -575,19 +706,34 @@ class MultiPlotTab(QtWidgets.QWidget):
         if not hasattr(self, '_inset_categories'):
             self._inset_categories = {}
         self._inset_categories[source] = model._axis_categories
+        if cache is not None:
+            cache[source] = values
         return values
 
-    def all_limits(self):
+    def all_limits(self, *, source_data=None):
         values = {"x": [], "top": [], "y": [], "right": []}
         for source, info in self.model._plots.items():
             if not info.visible:
+                for record in source.fit_records:
+                    if not record.get("hidden", False):
+                        values["top" if info.x_axis == "top" else "x"].append(np.asarray(record["curve_x"]))
+                        values["right" if info.axis == "right" else "y"].append(np.asarray(record["curve_y"]))
                 continue
             try:
-                x, y, ex, ey = self.source_values(source)
+                data = self.source_values(source) if source_data is None else source_data.get(source)
             except (KeyError, ValueError):
                 continue
-            values["top" if info.x_axis == "top" else "x"].extend((x - ex, x + ex, x))
-            values["right" if info.axis == "right" else "y"].extend((y - ey, y + ey, y))
+            if data is None:
+                continue
+            x, y, ex, ey = data
+            xs = values["top" if info.x_axis == "top" else "x"]
+            ys = values["right" if info.axis == "right" else "y"]
+            xs.append(x)
+            ys.append(y)
+            if source.model.x_err_col:
+                xs.extend((x - ex, x + ex))
+            if source.model.y_err_col:
+                ys.extend((y - ey, y + ey))
             style = CurveStyle(**info.style) if info.style else source.curve_style
             if style.mode in {"bar", "area", "stem"}:
                 values["right" if info.axis == "right" else "y"].append(np.array([0.0]))
@@ -759,8 +905,8 @@ class MultiPlotTab(QtWidgets.QWidget):
                 setattr(self.model, name, value)
             self.main_window.statusBar().showMessage(str(error))
 
-    def update_limits(self):
-        limits = self.all_limits()
+    def update_limits(self, limits=None, *, source_data=None, update_fits=True):
+        limits = self.all_limits(source_data=source_data) if limits is None else limits
         self._block_range_signal = True
         try:
             self.ui.plot_widget.setRange(
@@ -779,7 +925,8 @@ class MultiPlotTab(QtWidgets.QWidget):
             )
         finally:
             self._block_range_signal = False
-        self.update_fit_items()
+        if update_fits:
+            self.update_fit_items()
 
     def get_adjusted_limits(self):
         limits = self.all_limits()

@@ -1,6 +1,7 @@
 """Reusable controls for a selected axis title, tick label or legend entry."""
 
 from tailor.compact_controls import CheckButton
+import sys
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -11,6 +12,9 @@ from tailor.ui_widgets import FontFamilyCombo
 
 class ObjectTextEditor(QtWidgets.QWidget):
     changed = QtCore.Signal()
+    _ui_fields = frozenset(('align','background','background_palette','bold','box_fill','box_opacity',
+        'clear','color','color_palette','content','dot','family','format_buttons','greek','has_background',
+        'italic','orientation','orientation_buttons','overline','size','spacing','sub_button','super_button','underline','wave'))
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -23,6 +27,58 @@ class ObjectTextEditor(QtWidgets.QWidget):
             "color": "#202020",
             "underline": False,
         }
+        self._lazy_pending = sys.platform == 'win32'
+        self._pending_load = None
+        self._pending_target_selected = None
+        self._pending_annotation_mode = False
+        self._pending_placeholder = None
+        if not self._lazy_pending:
+            self._build_ui()
+
+    def __getattr__(self, name):
+        if name in self._ui_fields and self.__dict__.get('_lazy_pending', False):
+            self.ensure_built()
+            return self.__dict__[name]
+        raise AttributeError(name)
+
+    def ensure_built(self):
+        if not self._lazy_pending:
+            return
+        self._lazy_pending = False
+        pending, selected, annotation = self._pending_load, self._pending_target_selected, self._pending_annotation_mode
+        self._build_ui()
+        if pending is not None:
+            self.load(*pending)
+        self.set_annotation_mode(annotation)
+        if self.property('spacingAllowed') is False:
+            self.configure_spacing(False)
+        if self._pending_placeholder is not None:
+            self.content.setPlaceholderText(self._pending_placeholder)
+        if selected is not None:
+            self.set_target_selected(selected)
+
+    def configure_spacing(self, allowed):
+        self.setProperty('spacingAllowed', allowed)
+        if not self._lazy_pending:
+            self.spacing.setEnabled(allowed)
+            if not allowed:
+                self.spacing.setToolTip('图例间距请在“图形－图例”的间距中调整。')
+
+    def text(self):
+        if self._lazy_pending:
+            return self._pending_load[1] if self._pending_load and self._pending_load[1] is not None else '点击图中的某一个刻度文字后，可编辑其显示内容。'
+        return self.content.text()
+
+    def set_placeholder(self, text):
+        self._pending_placeholder = text
+        if not self._lazy_pending:
+            self.content.setPlaceholderText(text)
+
+    def commit(self):
+        if not self._lazy_pending:
+            self.content.commit()
+
+    def _build_ui(self):
         form = QtWidgets.QFormLayout(self)
         form.setContentsMargins(0, 0, 0, 0)
         self.content = RichTextEdit()
@@ -41,10 +97,10 @@ class ObjectTextEditor(QtWidgets.QWidget):
         self.italic.setToolTip("斜体")
         self.super_button = QtWidgets.QToolButton()
         self.super_button.setText("x²")
-        self.super_button.setToolTip("所选字母上标（不作用于中文和数字）")
+        self.super_button.setToolTip("所选字母和数字上标")
         self.sub_button = QtWidgets.QToolButton()
         self.sub_button.setText("x₂")
-        self.sub_button.setToolTip("所选字母下标（不作用于中文和数字）")
+        self.sub_button.setToolTip("所选字母和数字下标")
         for button, kind in ((self.super_button, "sup"), (self.sub_button, "sub")):
             button.setFocusPolicy(QtCore.Qt.NoFocus)
             button.clicked.connect(
@@ -110,7 +166,7 @@ class ObjectTextEditor(QtWidgets.QWidget):
             self.clear,
         ):
             button.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.align.activated.connect(self.notify)
+        self.align.activated.connect(self.align_text)
         self.spacing.valueChanged.connect(self.notify)
         self.has_background.toggled.connect(self.notify)
         self.underline.toggled.connect(
@@ -222,6 +278,8 @@ class ObjectTextEditor(QtWidgets.QWidget):
         manager().changed.connect(self.refresh_icons)
 
     def sync_field_titles(self):
+        if self._lazy_pending:
+            return
         self._field_titles_pending = False
         if not hasattr(self, 'box_opacity'):
             return
@@ -234,6 +292,10 @@ class ObjectTextEditor(QtWidgets.QWidget):
         align_labels(self)
 
     def set_target_selected(self,selected):
+        if self._lazy_pending:
+            self._pending_target_selected = selected
+            self.setEnabled(selected)
+            return
         with QtCore.QSignalBlocker(self.family):
             if not selected:
                 if self.family.currentText()!='—':self._last_target_family=self.family.currentText()
@@ -244,12 +306,15 @@ class ObjectTextEditor(QtWidgets.QWidget):
         self.setEnabled(selected)
 
     def schedule_field_titles(self):
+        if self.__dict__.get('_lazy_pending', True):
+            return
         if getattr(self, '_field_titles_pending', False):
             return
         self._field_titles_pending = True
         QtCore.QTimer.singleShot(0, self, self.sync_field_titles)
 
     def showEvent(self, event):
+        self.ensure_built()
         super().showEvent(event)
         self.schedule_field_titles()
 
@@ -259,10 +324,14 @@ class ObjectTextEditor(QtWidgets.QWidget):
             self.schedule_field_titles()
 
     def set_annotation_mode(self, enabled):
+        if self._lazy_pending:
+            self._pending_annotation_mode = enabled
+            return
         for control in (self.orientation, self.orientation_buttons, self.box_fill, self.box_opacity):
             control.setEnabled(enabled)
 
     def open_symbols(self):
+        self.ensure_built()
         dialog = QtWidgets.QDialog(self)
         dialog.setObjectName("commonSymbols")
         dialog._curve_theme_document = True
@@ -298,6 +367,7 @@ class ObjectTextEditor(QtWidgets.QWidget):
             grid.setSpacing(7)
             for i, char in enumerate(chars):
                 button = QtWidgets.QPushButton(char, page)
+                button.setProperty('inspectorHeight', 38)
                 button.setFixedHeight(38)
                 button.setMinimumWidth(36)
                 button.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
@@ -332,6 +402,8 @@ class ObjectTextEditor(QtWidgets.QWidget):
         self.notify()
 
     def refresh_icons(self):
+        if self._lazy_pending:
+            return
         self.content.refresh_accents()
         from tailor.compact_controls import format_icon
 
@@ -341,8 +413,12 @@ class ObjectTextEditor(QtWidgets.QWidget):
     def selection_changed(self):
         from tailor.text_layout import selected_letters
         cursor=self.content.textCursor()
-        selected=self.content.isEnabled() and bool(selected_letters(cursor))
-        for button in (self.super_button,self.sub_button,self.overline,self.wave,self.dot):button.setEnabled(selected)
+        letters = self.content.isEnabled() and bool(selected_letters(cursor))
+        script = self.content.isEnabled() and bool(selected_letters(cursor, include_digits=True))
+        for button in (self.super_button, self.sub_button):
+            button.setEnabled(script)
+        for button in (self.overline, self.wave, self.dot):
+            button.setEnabled(letters)
         if self.loading:return
         probe=QtGui.QTextCursor(cursor)
         if cursor.hasSelection():
@@ -374,7 +450,25 @@ class ObjectTextEditor(QtWidgets.QWidget):
         try:self.changed.emit()
         finally:self._notifying=False
 
+    def align_text(self, *_):
+        if self.loading:return
+        self.apply_alignment(self.align.currentData())
+        self.notify()
+
+    def apply_alignment(self, value):
+        alignment = {'left':QtCore.Qt.AlignLeft, 'center':QtCore.Qt.AlignHCenter,
+                     'right':QtCore.Qt.AlignRight}.get(value, QtCore.Qt.AlignLeft)
+        cursor = QtGui.QTextCursor(self.content.document())
+        cursor.select(QtGui.QTextCursor.Document)
+        fmt = QtGui.QTextBlockFormat()
+        fmt.setAlignment(alignment)
+        with QtCore.QSignalBlocker(self.content):cursor.mergeBlockFormat(fmt)
+
     def load(self, spec, text=None):
+        if self._lazy_pending:
+            self._global = dict(spec)
+            self._pending_load = (dict(spec), text)
+            return
         self.loading = True
         self._mixed_family=False
         self._global = dict(spec)
@@ -406,6 +500,7 @@ class ObjectTextEditor(QtWidgets.QWidget):
             if (self.content.text()!=value and not getattr(self,'_notifying',False)
                     and not self.content._commit_timer.isActive()):
                 self.content.setText(value)
+            self.apply_alignment(spec.get('align', 'left'))
             palette=self.content.palette()
             color=QtGui.QColor(spec.get('color','#202020'))
             if color.lightness()<50 and palette.color(QtGui.QPalette.Base).lightness()<70:
@@ -422,6 +517,16 @@ class ObjectTextEditor(QtWidgets.QWidget):
         if not getattr(self,'_notifying',False):self._last_notified=(self.content.text(),self.spec())
 
     def spec(self):
+        if self._lazy_pending:
+            values = {'size':12.0,'family':'sans-serif','italic':False,'bold':False,'color':'#202020',
+                'underline':False,'text_orientation':'horizontal','text_fill':'','text_fill_opacity':.18,
+                'align':'left','spacing':1.0,'background':''}
+            values.update({key:self._global[key] for key in values if key in self._global})
+            if values['text_orientation'] == 'vertical':
+                values['text_orientation'] = 'ccw90'
+            if self.property('spacingAllowed') is False:
+                values['spacing'] = 1.0
+            return values
         return {
             "size": self._global.get("size", self.size.value()),
             "family": self._global.get("family", self.family.currentText()),

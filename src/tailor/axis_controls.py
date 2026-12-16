@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from tailor.axis_display import axis_display, hide_ticks
 from tailor.compact_controls import preference_button, toggle_button
 from tailor.fold_panel import FoldPanel
 from tailor.graph_controls import color_button, combo, number, row
@@ -44,12 +45,62 @@ def axis_icon(key):
 
 
 class AxisControls(FoldPanel):
-    def __init__(self, plot, *, deferred=False):
+    _ui_fields = frozenset(('advanced','axis_buttons','axis_group','axis_stroke','axis_width','borders','color',
+        'current_label','curves','direction','direction_buttons','divisor','expression','fixed_header','graph_picker',
+        'grid','grid_color','grid_count','grid_stroke','grid_style','grid_width','inverted','labels','major',
+        'major_visible','message','minor','minor_count','minor_grid','minor_grid_count','minor_length','minor_visible',
+        'notation','precision','precision_label','prefix','scale','side','suffix','text_target','tick_font','tick_length',
+        'tick_stroke','ticks_visible','title_font','title_visible','visible','x_side','angle_label','break_gap',
+        'break_pair','break_slider_rows','custom_interval','factor_buttons','factor_editor','factor_font','factor_rows',
+        'factor_side','factor_text','format_slider_rows','grid_pair','parameter_domains','tick_angle','tick_length_pair','tick_pair'))
+
+    def __init__(self, plot, *, deferred=False, lazy=False):
         super().__init__(plot)
-        self._build_steps = self._build(plot)
+        self.plot, self.loading = plot, False
+        self.current, self.horizontal, self.vertical = 'x', 'x', 'y'
+        self._lazy_pending = lazy
+        if lazy:
+            self.text_editor = ObjectTextEditor(self)
+            self.text_editor.hide()
+            self.range = plot.range_controls
+            self.range.setParent(self)
+            self._build_steps = iter(())
+            return
+        self._build_steps = self._guarded_build(plot)
         if not deferred:
             for _ in self._build_steps:
                 pass
+
+    def __getattr__(self, name):
+        if name in self._ui_fields and self.__dict__.get('_lazy_pending', False):
+            self.ensure_built()
+            return self.__dict__[name]
+        raise AttributeError(name)
+
+    def ensure_built(self):
+        if not self._lazy_pending:
+            return
+        self._lazy_pending = False
+        self._building_ui = True
+        try:
+            for _ in self._guarded_build(self.plot):
+                pass
+            from tailor.fold_panel import compact
+            compact(self)
+            self.sync()
+        finally:
+            self._building_ui = False
+
+    def showEvent(self, event):
+        self.ensure_built()
+        super().showEvent(event)
+
+    def _guarded_build(self, plot):
+        self._building_ui = True
+        try:
+            yield from self._build(plot)
+        finally:
+            self._building_ui = False
 
     def _build(self, plot):
         self.plot, self.loading = plot, True
@@ -93,6 +144,7 @@ class AxisControls(FoldPanel):
         self.range.on_range_edit = self.apply_ranges
         self.range.after_crop = self.after_crop
         form.addRow(self.range)
+        self.range.show()
         self.scale = combo([("线性（等差）", False), ("对数（log₁₀）", True)])
         self.inverted = toggle_button("反转坐标轴")
         self.inverted.setToolTip("只反转显示方向，例如从 0→10 改为 10→0，源数据不变")
@@ -170,11 +222,15 @@ class AxisControls(FoldPanel):
 
         form = QtWidgets.QVBoxLayout()
         self.text_target = combo([("轴标题", "label"), ("刻度文字", "ticks")])
+        # Native styles can settle after first showing the deferred page.
+        # Keep both rows inside the card as their final metrics arrive.
+        form.setSizeConstraint(QtWidgets.QLayout.SetMinimumSize)
         self.text_target.hide()
         self.current_label = QtWidgets.QLabel()
         self.current_label.hide()
         self.title_visible = toggle_button("显示轴标题")
-        self.text_editor = ObjectTextEditor(self)
+        if 'text_editor' not in self.__dict__:
+            self.text_editor = ObjectTextEditor(self)
         self.text_editor.hide()
         self.title_font = preference_button("font")
         self.title_font.clicked.connect(lambda: self.open_font("label"))
@@ -194,8 +250,8 @@ class AxisControls(FoldPanel):
         )
         grid = QtWidgets.QGridLayout()
         for index, (button, preference) in enumerate((
-                (self.title_visible, self.title_font), (self.labels, self.tick_font),
-                (self.ticks_visible, self.tick_stroke), (self.visible, self.axis_stroke))):
+                (self.visible, self.axis_stroke), (self.ticks_visible, self.tick_stroke),
+                (self.title_visible, self.title_font), (self.labels, self.tick_font))):
             preference.setText("")
             preference.setFixedWidth(34)
             grid.addWidget(row(button, preference), index // 2, index % 2)
@@ -315,20 +371,32 @@ class AxisControls(FoldPanel):
     def set_display(self, key, checked):
         if self.loading:
             return
+        cfg = self.plot.presentation.axes[self.current]
+        line, ticks, _, _ = axis_display(cfg)
+        if (key == "labels" and not ticks) or (key in {"ticks_visible", "title_visible"} and not line):
+            self.sync_display(cfg)
+            return
         self._pending_display = (key, checked)
         self.apply()
 
     def sync_display(self, cfg):
-        for button, key in ((self.visible, 'line_visible'), (self.ticks_visible, 'ticks_visible'),
-                            (self.labels, 'labels'), (self.title_visible, 'title_visible')):
-            checked = cfg['visible'] and cfg.get(key, True)
-            if key == 'ticks_visible':
-                checked = checked and max(cfg['tick_length'], cfg['minor_length']) > 0
+        line, ticks, labels, title = axis_display(cfg)
+        for button, checked, enabled in (
+            (self.visible, line, True),
+            (self.ticks_visible, ticks, line),
+            (self.title_visible, title, line),
+            (self.labels, labels, ticks),
+        ):
             with QtCore.QSignalBlocker(button):
                 button.setChecked(checked)
+                button.setEnabled(enabled)
         for key in ('tick_length', 'minor_length'):
             with QtCore.QSignalBlocker(getattr(self, key)):
                 getattr(self, key).setValue(cfg[key])
+        if hasattr(self, 'tick_length_pair'):
+            self.tick_length_pair.sync()
+        elif hasattr(getattr(self, 'tick_pair', None), 'length_spin'):
+            self.tick_pair.sync_length()
 
     def open_font(self, kind):
         self.plot.preferences.clear_group_selection()
@@ -358,8 +426,9 @@ class AxisControls(FoldPanel):
         return self.plot.presentation if key in {"right", "top"} else self.plot.model
 
     def select_axis(self, key, kind=None):
-        if hasattr(self,'text_editor'):self.text_editor.content.commit()
-        if hasattr(self,'factor_editor'):self.factor_editor.content.commit()
+        self.ensure_built()
+        if hasattr(self,'text_editor'):self.text_editor.commit()
+        if hasattr(self,'factor_editor'):self.factor_editor.commit()
         if (getattr(self,'selected_tick',None) or (None,))[0]!=key:self.selected_tick=None
         self.current = key
         if key in {"x", "top"}:
@@ -373,14 +442,12 @@ class AxisControls(FoldPanel):
         self.advanced.sync()
 
     def choose_curve(self):
-        source=self.curves.currentData()
-        if hasattr(self.plot,'preferences'):
-            self.plot.preferences.select_curve('data' if source is not None else 'none',source)
-        if self.plot.presentation.multi:
-            manager = self.plot.curve_manager
-            manager.curves.setCurrentIndex(
-                manager.curves.findData(self.curves.currentData())
-            )
+        # This selection belongs to axis assignment. Selecting a curve in the
+        # graph editor also navigates there, so keep this local to this page.
+        selection = self.plot.curve_selection
+        selection.current = self.curves.currentData()
+        selection.override_item = None
+        selection.refresh()
         self.sync_side()
 
     def sync_side(self):
@@ -406,11 +473,14 @@ class AxisControls(FoldPanel):
         self.range.plot = source or self.plot
         self.range.setEnabled(True)
 
-    @view_transaction("曲线坐标轴归属")
     def assign_side(self, *args):
-        if self.loading or self.curves.currentData() is None:
+        source = self.curves.currentData()
+        if self.loading or source is None:
             return
-        xside, yside = self.x_side.currentData(), self.side.currentData()
+        self.assign_curve_sides(source, self.x_side.currentData(), self.side.currentData())
+
+    @view_transaction("曲线坐标轴归属")
+    def assign_curve_sides(self, source, xside, yside):
         plot = self.plot
         if not plot.presentation.multi:
             p = plot.presentation
@@ -444,7 +514,6 @@ class AxisControls(FoldPanel):
             self.sync()
             plot.main_window.mark_project_dirty()
             return
-        source = self.curves.currentData()
         info = plot.model.get_plot_info(source)
         if info is None:
             return
@@ -465,13 +534,16 @@ class AxisControls(FoldPanel):
         plot.main_window.mark_project_dirty()
 
     def sync(self):
+        if self._lazy_pending:
+            return
         if self.loading:
             return
         self.loading = True
         try:
             cfg = self.plot.presentation.axes[self.current]
             self.axis_buttons[self.current].setChecked(True)
-            source=getattr(getattr(self.plot,'curve_selection',None),'current',None)
+            selection = getattr(self.plot, 'curve_selection', None)
+            source = selection.selected_source() if selection is not None else None
             with QtCore.QSignalBlocker(self.curves):
                 self.curves.clear()
                 self.curves.addItem('—',None)
@@ -549,6 +621,8 @@ class AxisControls(FoldPanel):
         self.minor_length.setEnabled(self.minor_visible.isChecked())
 
     def sync_text(self, *args):
+        if self._lazy_pending:
+            return
         if self.loading:
             return
         from tailor.text_style_controls import font_spec
@@ -641,7 +715,7 @@ class AxisControls(FoldPanel):
         self.apply_ranges()
 
     def precision_changed(self,*_):
-        if self.loading:return
+        if self.loading or getattr(self, '_building_ui', False):return
         self._pending_precision_follow=False
         self.apply()
 
@@ -649,10 +723,12 @@ class AxisControls(FoldPanel):
         self.apply(include_ranges=True)
 
     def apply(self, *args, include_ranges=False):
-        if self.loading:
+        if self.loading or getattr(self, '_building_ui', False):
             return
         plot, p = self.plot, self.plot.presentation
         before = p.to_dict()
+        inset = getattr(plot, '_inset_extras', None)
+        before_region = tuple(inset.cfg["inset"]["range"]) if inset is not None else None
         model_state = {
             k: getattr(plot.model, k) for k in ("x_min", "x_max", "y_min", "y_max")
         }
@@ -681,19 +757,14 @@ class AxisControls(FoldPanel):
             if pending is not None:
                 del self._pending_display
                 key, enabled = pending
-                if not cfg['visible'] and enabled:
-                    # Inactive legacy axes retain enabled defaults internally.
-                    # Activating one display item must not reveal the other three.
-                    if max(cfg['tick_length'], cfg['minor_length']) > 0:
-                        cfg['saved_tick_lengths'] = [cfg['tick_length'], cfg['minor_length']]
-                    cfg.update(line_visible=False, labels=False, title_visible=False,
-                               ticks_visible=False, tick_length=0, minor_length=0)
-                cfg[key] = enabled
-                cfg['visible'] = cfg['visible'] or enabled
-                if key == 'ticks_visible':
+                if key == 'line_visible':
+                    if not axis_display(cfg)[0] or not enabled:
+                        hide_ticks(cfg)
+                        cfg['title_visible'] = False
+                    cfg['visible'] = cfg['visible'] or enabled
+                elif key == 'ticks_visible':
                     if not enabled:
-                        cfg['saved_tick_lengths'] = [cfg['tick_length'], cfg['minor_length']]
-                        cfg['tick_length'] = cfg['minor_length'] = 0
+                        hide_ticks(cfg)
                     elif max(cfg['tick_length'], cfg['minor_length']) <= 0:
                         saved = cfg.get('saved_tick_lengths', [5, 3])
                         if (not isinstance(saved, (list, tuple)) or len(saved) != 2
@@ -701,8 +772,11 @@ class AxisControls(FoldPanel):
                                 or max(saved) <= 0):
                             saved = [5, 3]
                         cfg['tick_length'], cfg['minor_length'] = saved
+                cfg[key] = enabled
             elif any(cfg[k] != p.axes[self.current][k] for k in ('tick_length', 'minor_length')):
-                cfg['ticks_visible'] = max(cfg['tick_length'], cfg['minor_length']) > 0
+                cfg['ticks_visible'] = axis_display(cfg)[0] and max(cfg['tick_length'], cfg['minor_length']) > 0
+                if not cfg['ticks_visible']:
+                    cfg['labels'] = False
             for name in ("direction", "notation", "grid_style"):
                 cfg[name] = getattr(self, name).currentData()
             for name in ("color", "grid_color", "prefix", "suffix"):
@@ -737,14 +811,19 @@ class AxisControls(FoldPanel):
             p.frame.update(
                 {side: box.isChecked() for side, box in self.borders.items()}
             )
+            edited_axes = [None, None]
             if include_ranges:
                 values = self.range.bounds(False)
-                for key, bounds in (
+                for dimension, (key, bounds) in enumerate((
                     (self.horizontal, values[:2]),
                     (self.vertical, values[2:]),
-                ):
+                )):
+                    holder = self.holder(key)
+                    previous = (getattr(holder, key + "_min"), getattr(holder, key + "_max"))
+                    if bounds != previous:
+                        edited_axes[dimension] = key
                     for suffix, value in zip(("min", "max"), bounds, strict=True):
-                        setattr(self.holder(key), key + "_" + suffix, value)
+                        setattr(holder, key + "_" + suffix, value)
                         if not p.multi and not (
                             getattr(plot, "advanced_view", None)
                             and plot.advanced_view.cfg["kind"] == "3d"
@@ -756,20 +835,26 @@ class AxisControls(FoldPanel):
                                 value,
                             )
             redraw=include_ranges or cfg['log']!=before['axes'][self.current]['log']
+            limits = None
             if redraw:
-                plot.all_limits() if p.multi else p.single_limits()
+                limits = plot.all_limits() if p.multi else p.single_limits()
                 plot._clear_remembered_zoom()
-                if p.multi:plot.draw_plot()
+                if cfg['log']==before['axes'][self.current]['log']:
+                    # A viewport edit changes clipping and transforms in Qt;
+                    # replacing every curve's unchanged samples is unnecessary.
+                    if inset is None:
+                        plot.update_limits(limits)
+                    p.apply_axes()
+                elif p.multi:plot.draw_plot()
                 else:
-                    plot.update_plot();plot.update_limits();p.apply_axes()
+                    plot.update_plot();plot.update_limits(limits);p.apply_axes()
             else:
                 # Formatting/visibility never resets a user's viewport or
                 # recomputes bounds from untransformed source data (bar stacks).
                 p.apply_axes()
-            inset=getattr(plot,'_inset_extras',None)
             if inset is not None:
-                if include_ranges:
-                    inset.sync_inset_range()
+                if any(edited_axes):
+                    inset.sync_inset_range(*edited_axes, limits=limits)
                 else:
                     inset.apply_inset_range()
             from tailor.text_style_controls import apply_text_styles
@@ -782,17 +867,22 @@ class AxisControls(FoldPanel):
             from tailor.text_style_controls import record_view_edit
             after = p.to_dict()
             after_model = {k: getattr(plot.model, k) for k in model_state}
+            after_region = tuple(inset.cfg["inset"]["range"]) if inset is not None else None
             def restore(target, state):
-                graph, bounds = state
+                graph, bounds, region = state
                 target.presentation.load(graph)
                 for key, value in bounds.items():
                     setattr(target.model, key, value)
                 if redraw:target.refresh_ui()
                 else:target.presentation.apply_axes()
                 inset=getattr(target,'_inset_extras',None)
-                if inset is not None:inset.apply_inset_range()
+                if inset is not None:
+                    if region is not None:
+                        inset.set_inset_region(region)
+                    inset.apply_inset_range()
                 target.axis_controls.sync()
-            record_view_edit(plot, "坐标轴设置", (before, model_state), (after, after_model), restore)
+            record_view_edit(plot, "坐标轴设置", (before, model_state, before_region),
+                             (after, after_model, after_region), restore)
         except (ValueError, OverflowError) as error:
             p.load(before)
             for key, value in model_state.items():

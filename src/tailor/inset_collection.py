@@ -140,7 +140,7 @@ class InsetCollection(QtCore.QObject):
             stored = [legacy] if legacy.get("enabled") or legacy.get("range") else []
         self.restore({"records": copy.deepcopy(stored), "selected": None}, master)
 
-    def restore(self, state, master=None):
+    def restore(self, state, master=None, *, defer_new=False):
         if self.restoring:
             return
         self.restoring = True
@@ -165,6 +165,7 @@ class InsetCollection(QtCore.QObject):
                 e = self.controllers.get(key)
                 if e is None:
                     e = self.new_controller(copy.deepcopy(saved))
+                    e._defer_inset_inspector = defer_new
                     self.controllers[key] = e
                 else:
                     target = e.cfg.setdefault("inset", {})
@@ -219,15 +220,16 @@ class InsetCollection(QtCore.QObject):
 
         self.edit("添加局部放大", add)
 
-    def delete_entry(self):
-        e = self.current()
+    def delete_entry(self, *, key=None):
+        key = self.selected if key is None else key
+        e = self.controllers.get(key)
         if not e:
             return
 
         def remove():
             e.cfg["inset"]["enabled"] = False
             e.load()
-            self.records = [r for r in self.records if r["id"] != self.selected]
+            self.records = [r for r in self.records if r["id"] != key]
             self.select(None)
 
         self.edit("删除局部放大", remove)

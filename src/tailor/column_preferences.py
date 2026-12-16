@@ -24,11 +24,17 @@ def tool(text, tip, callback):
 
 
 class ColumnPreferences(FoldPanel):
-    def __init__(self, sheet):
+    def __init__(self, sheet, import_controls=None):
         super().__init__(sheet)
         self.sheet, self.loading = sheet, False
         sheet.column_preferences=self
         self.actions = []
+        if import_controls is not None:
+            self.add_section("导入与导出", import_controls, True)
+            from tailor.worksheet_controls import WorksheetFormula, WorksheetOperations
+
+            sheet.worksheet_formula = WorksheetFormula(sheet)
+            sheet.worksheet_operations = WorksheetOperations(sheet)
         form = QtWidgets.QGridLayout()
         form.setColumnStretch(1,1)
         def label(text):
@@ -78,13 +84,18 @@ class ColumnPreferences(FoldPanel):
                 ("◷", "填充时间", lambda: self.fill("time")),
             ],
         )
-        buttons(
+        sort_buttons = buttons(
             "排序",
             [
                 ("↑", "升序（整行联动）", lambda: self.sort(True)),
                 ("↓", "降序（整行联动）", lambda: self.sort(False)),
-            ],
+            ], add=False,
         )
+        if import_controls is not None:
+            multi = tool("", "多列…", sheet.worksheet_operations.sort)
+            multi.setToolTip("多列排序")
+            sort_buttons.append(multi)
+        add_row("排序", row(*sort_buttons))
         moving=buttons(
             "移动",
             [
@@ -105,7 +116,7 @@ class ColumnPreferences(FoldPanel):
         self.delete_button.setIcon(icon("trash-2", self, "#d34b48"))
         self.delete_button.setProperty("intent", "destructive")
         from tailor.element_button_group import ElementButtons
-        self.column_actions=ElementButtons(sheet,'columns',add=self.append_column)
+        self.column_actions=ElementButtons(sheet,'columns',add=sheet.add_column)
         self.column_actions.buttons['add'].setToolTip('在表格最右端追加一列')
         left=tool('','左侧',lambda:self.insert(False));right=tool('','右侧',lambda:self.insert(True))
         self.actions.extend([left,right])
@@ -122,6 +133,17 @@ class ColumnPreferences(FoldPanel):
         form.addWidget(label('插入'),index+1,0)
         form.setRowMinimumHeight(index,30);form.setRowMinimumHeight(index+1,30)
         form.addWidget(controls,index,1,2,1)
+        insert_rows = tool(
+            "", "左侧插入列并填充行号", self.insert_row_numbers
+        )
+        self.actions.append(insert_rows)
+        form.addWidget(insert_rows, index + 2, 0, 1, 2)
+        if import_controls is not None:
+            form.addWidget(label("整理"), index + 3, 0)
+            form.addWidget(row(
+                tool("", "筛选…", sheet.worksheet_operations.filter),
+                tool("", "去重…", sheet.worksheet_operations.dedupe),
+            ), index + 3, 1)
         self.hide_button.setParent(self);self.delete_button.setParent(self)
         self.hide_button.hide();self.delete_button.hide()
         self.add_section("列操作", form, True)
@@ -230,46 +252,32 @@ class ColumnPreferences(FoldPanel):
 
         return model._structural(title, apply)
 
-    def append_column(self):
-        self.sheet.model.insertColumns(self.sheet.model.columnCount(),1)
-
     def insert(self, right):
         columns = self.columns()
         if columns:
-            self.sheet.model.insertColumns(
-                (max(columns) + 1) if right else min(columns), 1
-            )
+            self.sheet.insert_column(max(columns) + 1 if right else min(columns))
+
+    def insert_row_numbers(self):
+        columns = self.columns()
+        if not columns:
+            return
+        column = columns[0]
+        model = self.sheet.model
+        scroll = self.sheet.ui.data_view.verticalScrollBar()
+        vertical = scroll.value()
+        values = np.arange(1, model.rowCount() + 1, dtype=float)
+        if model.insert_filled_column(
+            column, values, name="行号", title="左侧插入列并填充行号"
+        ):
+            self.sheet.show_added_column(column, vertical)
 
     def sort(self, ascending):
         columns = self.columns()
         if not columns:
             return
-        model = self.sheet.model
-        keys = [model.columnLabel(c) for c in columns]
+        from tailor.worksheet_rows import sort_rows
 
-        def apply():
-            frame = model.data_model._data
-            # Per-key temporary sort values; raw cells and all linked rows stay together.
-            order = pd.DataFrame(
-                {
-                    k: (
-                        pd.to_numeric(frame[k], errors="coerce")
-                        if model.column_metadata(c).get("format", "numeric")
-                        == "numeric"
-                        else frame[k].astype(str)
-                    )
-                    for c, k in zip(columns, keys)
-                }
-            )
-            indexes = order.sort_values(
-                keys, ascending=ascending, kind="mergesort", na_position="last"
-            ).index
-            from tailor.exclusions import remap_rows
-            remap_rows(model.data_model, indexes)
-            model.data_model._data = frame.loc[indexes].reset_index(drop=True)
-            model.data_model.recalculate_all_columns()
-
-        self.change("整行联动排序", apply)
+        sort_rows(self, columns, ascending)
 
     def fill(self, kind):
         columns = self.columns()
@@ -585,24 +593,25 @@ class ColumnPreferences(FoldPanel):
             for title, callback in items:
                 action(submenu, title, callback)
         action(menu, "小数位数…", self.context_decimals)
-        from tailor.plot_types import icon
-        delete = menu.addAction(icon("trash-2", self, "#d34b48"), "删除列", self.delete_columns)
-        delete.setEnabled(enabled)
-        action(menu, "隐藏列", self.hide_columns)
-        unhide = menu.addMenu("取消隐藏列")
-        menu._column_submenus.append(unhide)
-        for c in range(self.sheet.model.columnCount()):
-            if self.sheet.model.column_metadata(c).get("hidden") == "true":
-                unhide.addAction(
-                    __import__("tailor.column_titles",fromlist=["display"]).display(self.sheet.model,self.sheet.model.columnLabel(c)),
-                    lambda c=c: self.sheet.model.set_column_metadata(c, hidden="false"),
-                )
-        unhide.addAction("全部取消隐藏", self.unhide_all)
+
+    def fill_hidden_columns_menu(self, menu):
+        from tailor.column_titles import display
+
+        model = self.sheet.model
+        for column, key in enumerate(model.columnLabels()):
+            if model.column_metadata(column).get("hidden") == "true":
+                menu.addAction(display(model, key),
+                               lambda key=key: model.set_column_metadata(
+                                   list(model.columnLabels()).index(key), hidden="false"
+                               ))
+        if menu.actions():
+            menu.addAction("全部取消隐藏列", self.unhide_all)
 
     def unhide_all(self):
-        for c in range(self.sheet.model.columnCount()):
-            if self.sheet.model.column_metadata(c).get("hidden") == "true":
-                self.sheet.model.set_column_metadata(c, hidden="false")
+        model = self.sheet.model
+        columns = [c for c in range(model.columnCount())
+                   if model.column_metadata(c).get("hidden") == "true"]
+        model.set_columns_metadata(columns, title="取消隐藏列", hidden="false")
 
     def context_format(self, key, value):
         for c in self.columns():

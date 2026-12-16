@@ -74,7 +74,15 @@ class PositionControls(QtWidgets.QWidget):
         elif origin == "bottom":
             center.setY(box.boundingRect().bottom())
         kind, key = target
-        if kind in {'axis','factor'}:
+        if kind == "measurement":
+            rec = p.measurements.record(*key, visible=True)
+            if rec is None:
+                return None
+            scene = p.measurements.scene_point(rec["axes"], rec["value"])
+            if scene is None:
+                return None
+            pos = box.mapFromScene(scene)
+        elif kind in {'axis','factor'}:
             side = {"x": "bottom", "y": "left", "top": "top", "right": "right"}[key]
             axis=p.ui.plot_widget.getAxis(side)
             item=axis.label if kind=='axis' else getattr(axis,'factor_item',None)
@@ -150,7 +158,13 @@ class PositionControls(QtWidgets.QWidget):
         kind, key = self.target()
         previous = self.coordinates()
         delta = QtCore.QPointF(x - previous[0], previous[1] - y)
-        if kind == "inset":
+        if kind == "measurement":
+            rec = p.measurements.record(*key, visible=True)
+            if rec is not None:
+                scene = p.measurements.scene_point(rec["axes"], rec["value"])
+                if scene is not None:
+                    p.measurements.move(*key, box.mapToScene(box.mapFromScene(scene) + delta))
+        elif kind == "inset":
             collection=p.extras.collection
             e=collection.controllers[key]
             def translate():

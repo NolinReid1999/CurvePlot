@@ -7,12 +7,26 @@ from tailor.crash_diagnostics import valid_event
 
 
 def action_icon(name, widget, color="#637080"):
+    app = QtWidgets.QApplication.instance()
+    cache = getattr(app, '_curve_action_icons', None)
+    if cache is None:
+        cache = app._curve_action_icons = {}
+    key = (name, color)
+    if key in cache:
+        return QtGui.QIcon(cache[key])
     if name == "settings":
         from tailor.plot_types import icon
 
-        return icon("settings-2", widget, color)
+        result = icon("settings-2", widget, color)
+        cache[key] = result
+        return QtGui.QIcon(result)
     paths = {
-        "updates": '<path d="M20 7v5h-5"/><path d="M19.2 12a7.3 7.3 0 1 1-2-5.2L20 10"/>',
+        "updates": '<circle cx="12" cy="12" r="9"/><path d="M12 17V7m-4 4 4-4 4 4"/>',
+        "drawing_templates": '<rect x="3.4" y="4.5" width="17.2" height="15" rx="2.3"/><path d="M6.6 15.7 9 11l2.2 2.5 2.2-3.1M15.6 10.4h2M15.6 13.1h2M15.6 15.8h2"/>',
+        "template_zoom": '<path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/>',
+        "template_select": '<path d="m5 12 4.5 4.5L19 7"/>',
+        "measure_hide_x": '<path d="M3 11h18v5H3zm4 0v2m5-2v2m5-2v2M5 4l14 16"/>',
+        "measure_hide_y": '<path transform="rotate(90 12 12)" d="M3 11h18v5H3zm4 0v2m5-2v2m5-2v2"/><path d="M5 4l14 16"/>',
         "panels-top-left": '<rect x="2" y="3" width="13" height="11" rx="1"/><rect x="9" y="10" width="13" height="11" rx="1"/>',
         "sheet": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 4v16"/>',
         "plot": '<path d="M3 3v18h18M6 16l4-5 4 3 4-8 3 3"/>',
@@ -27,11 +41,13 @@ def action_icon(name, widget, color="#637080"):
         "undo": '<path d="M9 5 4 10l5 5M4 10h9a6 6 0 0 1 6 6v3"/>',
         "redo": '<path d="m15 5 5 5-5 5m5-5h-9a6 6 0 0 0-6 6v3"/>',
         "save": '<path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h9V3M7 21v-8h10v8"/>',
+        "lock": '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>',
         "save_as": '<path d="M11 3H3v18h12M7 3v6h4M7 21v-6h4m2-5 6-6 3 3-6 6-4 1Z"/>',
         "home": '<path d="m3 11 9-8 9 8M6 9v12h12V9M10 21v-7h4v7"/>',
         "export": '<path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/>',
         "font": '<path d="M4 5h16M12 5v15M8 20h8M4 5v3M20 5v3"/>',
         "delete": '<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>',
+        "show": '<path d="M3 12s3-7 9-7 9 7 9 7-3 7-9 7-9-7-9-7Z"/><circle cx="12" cy="12" r="3"/>',
         "hide": '<path d="M3 3l18 18M10 5a11 11 0 0 1 11 7 14 14 0 0 1-4 5M6 6a15 15 0 0 0-3 6 12 12 0 0 0 12 7M10 10a3 3 0 0 0 4 4"/>',
         "curve": '<path d="M3 19c5 0 5-14 10-14s4 12 8 12M3 22h18"/>',
         "point": '<circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.5"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/>',
@@ -59,7 +75,8 @@ def action_icon(name, widget, color="#637080"):
         painter.end()
         selected.setDevicePixelRatio(2)
         icon.addPixmap(selected, QtGui.QIcon.Normal, QtGui.QIcon.On)
-    return icon
+    cache[key] = icon
+    return QtGui.QIcon(icon)
 
 
 class QuietFocusStyle(QtWidgets.QProxyStyle):
@@ -74,21 +91,37 @@ def setup_application_style():
     if getattr(app, "_physicsplot_light_style", False):
         return
     app._physicsplot_light_style = True
+    import sys
+    if sys.platform == 'win32':
+        font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.GeneralFont)
+        # Use a face that actually contains CJK glyphs. Segoe UI first lets
+        # Windows fall back to SimSun in styled controls despite the list.
+        available = set(QtGui.QFontDatabase.families())
+        font.setFamilies([f for f in ('Microsoft YaHei UI', 'Segoe UI') if f in available])
+        font.setStyleStrategy(QtGui.QFont.ContextFontMerging)
+        app.setFont(font)
+        # Show choices immediately instead of waiting for Qt's Windows combo
+        # animation before the list can size itself and accept input.
+        app.setEffectEnabled(QtCore.Qt.UI_AnimateCombo, False)
     app.setStyle(QuietFocusStyle("Fusion"))
     from tailor.appearance import Appearance
 
     app._physicsplot_appearance = Appearance(app)
     app._physicsplot_appearance.apply()
     app._physicsplot_component_policy = ComponentPolicy(app)
-    app.installEventFilter(app._physicsplot_component_policy)
+    from tailor.application_events import install
+    install(app._physicsplot_component_policy, ComponentPolicy.event_types)
 
 
 class ComponentPolicy(QtCore.QObject):
-    def eventFilter(self, widget, event):
-        if not valid_event(event, 'ComponentPolicy'):
-            return True
-        kind=event.type()
-        if kind not in (QtCore.QEvent.Wheel,QtCore.QEvent.Polish):return False
+    event_types = frozenset((QtCore.QEvent.Wheel, QtCore.QEvent.Polish))
+
+    def eventFilter(self, widget, event, kind=None):
+        if kind is None:
+            if not valid_event(event, 'ComponentPolicy'):
+                return True
+            kind = event.type()
+        if kind not in self.event_types:return False
         if kind == QtCore.QEvent.Wheel and isinstance(
             widget, (QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox)
         ):

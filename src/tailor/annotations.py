@@ -363,6 +363,9 @@ class AnnotationManager(QtCore.QObject):
         if event.type() != QtCore.QEvent.KeyPress or not self.active():
             return False
         if event.key() == QtCore.Qt.Key_Escape:
+            inspector = getattr(self.plot, 'point_inspector', None)
+            if inspector is not None and inspector.enabled.isChecked():
+                inspector.enabled.setChecked(False)
             self.arm(None)
         elif event.key() in (QtCore.Qt.Key_Delete, QtCore.Qt.Key_Backspace):
             self.delete()
@@ -523,8 +526,9 @@ class AnnotationManager(QtCore.QObject):
             )
             self.restore(after, dirty=True)
 
-    def current(self):
-        return next((r for r in self.records if r["id"] == self.selected), None)
+    def current(self, key=None):
+        key = self.selected if key is None else key
+        return next((r for r in self.records if r["id"] == key), None)
 
     def select(self, key):
         if key is not None and not any(r['id'] == key and r['visible'] for r in self.records):
@@ -605,8 +609,8 @@ class AnnotationManager(QtCore.QObject):
         self.records[self.records.index(old)] = copy.deepcopy(record)
         self.commit(before, "修改标注")
 
-    def delete(self):
-        record = self.current()
+    def delete(self, *, key=None):
+        record = self.current(key)
         if record is None or record["locked"]:
             return
         before = copy.deepcopy(self.records)
@@ -672,7 +676,7 @@ class AnnotationManager(QtCore.QObject):
                 self.preview.record = template
                 self.preview.rebuild()
 
-    def add_image(self, filename):
+    def add_image(self, filename, *, points=None):
         import base64
         from pathlib import Path
 
@@ -688,8 +692,10 @@ class AnnotationManager(QtCore.QObject):
         if view is not None and view.cfg.get('kind')=='panels':
             self.arm('place_image')
         else:
-            self.add("image", "canvas", [0.35, 0.35, 0.65, 0.65])
-            del self._new_image_data
+            try:
+                return self.add("image", "canvas", points or [0.35, 0.35, 0.65, 0.65])
+            finally:
+                del self._new_image_data
 
     def arm(self, tool):
         if tool == "image":

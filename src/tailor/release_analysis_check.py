@@ -8,9 +8,31 @@ def run_core(window, directory):
     """Opt-in release check using the same public GUI/model entry points."""
     import copy
     import hashlib
+    import json
+    from time import perf_counter
     from PySide6 import QtCore, QtTest
     from tailor import project_files
     from tailor.csv_format_dialog import FormatParameters
+
+    timings = {}
+    phase = ['csv_import']
+    started = [perf_counter()]
+    beat_at = [perf_counter()]
+    gaps = []
+    heartbeat = QtCore.QTimer(window)
+    heartbeat.setInterval(20)
+    def beat():
+        now = perf_counter()
+        gaps.append((phase[0], (now - beat_at[0]) * 1000))
+        beat_at[0] = now
+    heartbeat.timeout.connect(beat)
+    heartbeat.start()
+
+    def mark(next_phase):
+        beat()
+        now = perf_counter()
+        timings[phase[0] + '_ms'] = round((now - started[0]) * 1000, 2)
+        phase[0], started[0] = next_phase, now
 
     def wait(predicate):
         deadline = QtCore.QDeadlineTimer(45000)
@@ -28,12 +50,14 @@ def run_core(window, directory):
     wait(lambda: not window.csv_import_busy())
     sheet = window.get_data_sheets()[0]
     np.testing.assert_allclose(sheet.model.data_model._data.to_numpy(), raw, atol=1e-12)
+    mark('single_plot')
     picker = sheet.plot_type_picker
     picker.choose('line')
     picker.draw_button.click()
     wait(lambda: not window.graph_initialization_busy())
     single = window.ui.tabWidget.currentWidget()
     assert single.curve_style.mode == 'line' and not single.presentation.multi
+    mark('multi_plot')
     window.ui.tabWidget.setCurrentWidget(sheet)
     picker.add_column('Y', 2)
     picker.draw_button.click()
@@ -43,12 +67,14 @@ def run_core(window, directory):
     import pyqtgraph as pg
     assert len({pg.mkPen(item['data'].opts['pen']).color().name()
                 for item in graph._series.values()}) == 2
+    mark('linear_fit')
     source = next(iter(graph.model._plots))
     source.preset_controls.choose('linear')
     source.ui.fit_button.click()
     wait(lambda: source._fit_job is None)
     assert source.model.best_fit.success and len(source.fit_records) == 1
     np.testing.assert_allclose(source.model.best_fit.best_fit, 3*x+2, atol=1e-7)
+    mark('axis_and_exports')
     graph.draw_plot()
     assert len(graph.presentation.legend_item.items) == 3
     c = graph.axis_controls
@@ -63,11 +89,13 @@ def run_core(window, directory):
     for suffix in ('svg', 'pdf', 'png'):
         graph.export_graph(directory / ('core.' + suffix))
         assert (directory / ('core.' + suffix)).stat().st_size > 100
+    mark('save')
     path = directory / 'core.cur'
     project_files.save_project_to_path(window, path)
     snapshot = sheet.model.data_model._data.copy(deep=True)
     ids = list(sheet.model.columnLabels())
     styles = [copy.deepcopy(graph.model.get_plot_info(s).style) for s in graph.model._plots]
+    mark('first_reopen')
     opened = window.open_project_dialog(filename=path)
     wait(lambda: not opened.graph_initialization_busy())
     assert opened is not window and window in window.projects.windows
@@ -78,11 +106,13 @@ def run_core(window, directory):
     assert opened.get_data_sheets()[0].model.data_model._data.equals(snapshot)
     assert list(opened.get_data_sheets()[0].model.columnLabels()) == ids
     assert loaded.presentation.axes['x']['major_count'] == 11
+    mark('second_reopen')
     second = directory / 'second.cur'
     second.write_bytes(path.read_bytes())
     another = opened.open_project_dialog(filename=second)
     wait(lambda: not another.graph_initialization_busy())
     assert len(window.projects.windows) == 3
+    mark('independent_edit_and_capture')
     assert window.open_project_dialog(filename=path) is opened
     first_model = opened.get_data_sheets()[0].model
     first_model.setData(first_model.index(0, 1), '777')
@@ -102,6 +132,14 @@ def run_core(window, directory):
     target = window.projects.host.childAt(point)
     assert target is bar or (target is not None and bar.isAncestorOf(target)), 'Document tabs are obstructed'
     window.projects.host.grab().save(str(directory / 'core-window.png'))
+    mark('complete')
+    heartbeat.stop(); heartbeat.deleteLater()
+    (directory / 'core-performance.json').write_text(json.dumps({
+        'platform': QtWidgets.QApplication.platformName(), 'timings': timings,
+        'heartbeat_max_ms': max((v for _, v in gaps), default=0),
+        'heartbeat_by_phase_ms': {name: max(v for n, v in gaps if n == name)
+                                  for name in dict(gaps)},
+    }, indent=2), encoding='utf-8')
     return {'passed': True, 'sourceRows': 101, 'originalColumns': 3,
             'csvSingleMultiFit': True, 'legendDistinctColors': True,
             'tickCustomAndReachableCount': True, 'svgPdfPng': True,
@@ -300,7 +338,28 @@ def run(window, directory):
     deadline = QtCore.QDeadlineTimer(45000)
     while restored.graph_initialization_busy() and not deadline.hasExpired():
         QtTest.QTest.qWait(10)
-    assert not restored.graph_initialization_busy(), "Restored editors did not finish preparing"
+    if restored.graph_initialization_busy():
+        from tailor.project_load_cover import ProjectLoadCover
+        import json
+        details = []
+        cover = next((c for c in restored.findChildren(ProjectLoadCover) if c.active), None)
+        for doc in cover.documents() if cover else restored.get_plots():
+            native = getattr(getattr(doc, 'advanced_view', None), 'native', None)
+            advanced = getattr(doc, 'advanced_view', None)
+            generator = getattr(doc, '_inspector_steps', None)
+            frame = getattr(generator, 'gi_frame', None)
+            details.append({'id': getattr(doc, 'id', None), 'type': type(doc).__name__,
+                'inspector': getattr(doc, '_inspector_initializing', False),
+                'inspector_error': getattr(doc, '_inspector_error', None),
+                'restore': getattr(doc, '_project_restore_pending', False),
+                'stage': f'{frame.f_code.co_name}:{frame.f_lineno}' if frame else None,
+                'advanced': getattr(advanced, 'initializing', False),
+                'native': getattr(native, 'initializing', False),
+                'source_timer': bool(getattr(doc, '_source_timer', None) and doc._source_timer.isActive())})
+        (directory/'initialization-timeout.json').write_text(json.dumps({
+            'reveal': getattr(restored, '_project_reveal_pending', False),
+            'cover_quiet': cover.quiet if cover else None, 'documents': details},indent=2),encoding='utf-8')
+        raise AssertionError("Restored editors did not finish preparing")
     assert len(restored.window_mode.windows) == 2
     assert page(restored, "fit").tabs.count() == 3
     restored_source = next(g for g in restored.get_plots() if g.id == plot.id)

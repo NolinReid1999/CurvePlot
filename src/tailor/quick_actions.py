@@ -2,6 +2,7 @@
 
 import shiboken6
 from PySide6 import QtCore, QtGui, QtWidgets
+from tailor.windows_package import application_updater
 
 from tailor.ui_theme import action_icon
 
@@ -90,10 +91,10 @@ class QuickActions(QtWidgets.QWidget):
         self._bound = False
         self._inspector = None
         self._rail_connections = []
+        updater = application_updater()
         for key, title in (
             ("undo", "撤销"),
             ("redo", "重做"),
-            ("plot", "绘图"),
             ("font", "字体偏好"),
             ("curve", "曲线偏好"),
             ("delete", "删除选中元素"),
@@ -107,9 +108,12 @@ class QuickActions(QtWidgets.QWidget):
             ("home", "默认视图 · 显示全部数据"),
             ("save", "保存工程（.cur）"),
             ("export", "快捷导出 PNG / SVG / PDF"),
+            ("drawing_templates", "绘图模板"),
             ("updates", "检查更新"),
             ("settings", "设置"),
         ):
+            if key == "updates" and updater is None:
+                continue
             button = QtWidgets.QToolButton(self)
             button.setFixedSize(36, 36)
             button.setIconSize(QtCore.QSize(21, 21))
@@ -121,15 +125,12 @@ class QuickActions(QtWidgets.QWidget):
             self.buttons[key] = button
             if key in {'inset','right_axis','range','annotation','position'}:button.setEnabled(False)
             layout.addWidget(button)
-        from tailor.element_actions import hide, remove
         from tailor.element_actions import menu as inspector_menu
         self.buttons["save"].clicked.connect(lambda:self.document.main_window.save_project_or_dialog())
-        self.buttons["delete"].clicked.connect(lambda: remove(self.document))
-        self.buttons["hide"].clicked.connect(lambda: hide(self.document))
-        for key in ("undo","redo","hide"):
+        for key in ("undo","redo"):
             button = self.buttons[key]
             button.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
-            button.customContextMenuRequested.connect(lambda pos,key=key: inspector_menu(self.document,"hidden" if key=="hide" else key))
+            button.customContextMenuRequested.connect(lambda pos,key=key: inspector_menu(self.document,key))
         self.buttons["point"].setCheckable(True)
         self.buttons['right_axis'].setCheckable(True)
         self._annotation_menus=set()
@@ -147,12 +148,10 @@ class QuickActions(QtWidgets.QWidget):
         self.buttons["export"].clicked.connect(
             lambda: menu.popup(self.buttons["export"].mapToGlobal(QtCore.QPoint(36, 0)))
         )
-        self.buttons["plot"].clicked.connect(self.create_plot)
         self.buttons["font"].clicked.connect(lambda: self.open_preferences("font"))
         self.buttons["curve"].clicked.connect(lambda: self.open_preferences("curve"))
         self.buttons["settings"].clicked.connect(self.open_settings)
-        from tailor.update_check import check_now
-        self.buttons["updates"].clicked.connect(check_now)
+        self.buttons["drawing_templates"].clicked.connect(self.open_templates)
         self.buttons['inset'].clicked.connect(self.add_inset)
         self.buttons['right_axis'].clicked.connect(self.enable_right_axis)
         self.buttons['range'].clicked.connect(lambda:self.jump('范围与比例'))
@@ -179,12 +178,16 @@ class QuickActions(QtWidgets.QWidget):
         self.file_group = frame(("save", "export"))
         layout.addSpacing(8)
         from tailor.element_button_group import ElementButtons
-        self.element_actions = ElementButtons(document, scope=None, vertical=True)
+        add_column = getattr(document, "add_column", None)
+        self.element_actions = ElementButtons(document, scope=None, add=add_column, vertical=True)
         for key in ("delete", "hide"):
             self.buttons[key].hide()
             self.buttons[key].setParent(self)
             self.buttons[key] = self.element_actions.buttons[key]
         self.buttons['add'] = self.element_actions.buttons['add']
+        if add_column is not None:
+            self.buttons['add'].setToolTip("在表格最右端追加一列")
+            self.buttons['add'].setAccessibleName("追加列")
         self.buttons['down'] = self.element_actions.buttons['down']
         # ElementButtons already owns its commands, so no second signal binding.
         layout.addWidget(self.element_actions, alignment=QtCore.Qt.AlignHCenter)
@@ -195,11 +198,14 @@ class QuickActions(QtWidgets.QWidget):
         tools_layout=QtWidgets.QVBoxLayout(self.tools)
         tools_layout.setContentsMargins(0,0,0,0);tools_layout.setSpacing(2)
         tools_layout.setSizeConstraint(QtWidgets.QLayout.SetMinimumSize)
-        for key in ("plot", "point", "inset", "right_axis", "range", "annotation", "position", "home"):
+        for key in ("point", "inset", "right_axis", "range", "annotation", "position", "home"):
             tools_layout.addWidget(self.buttons[key], alignment=QtCore.Qt.AlignHCenter)
         layout.addWidget(self.tools)
         layout.addStretch()
-        layout.addWidget(self.buttons["updates"], alignment=QtCore.Qt.AlignHCenter)
+        layout.addWidget(self.buttons["drawing_templates"], alignment=QtCore.Qt.AlignHCenter)
+        if updater is not None:
+            updater.bind_button(self.buttons["updates"])
+            layout.addWidget(self.buttons["updates"], alignment=QtCore.Qt.AlignHCenter)
         layout.addWidget(self.buttons["settings"], alignment=QtCore.Qt.AlignHCenter)
         for key,button in self.buttons.items():
             button.setProperty('railSize',32 if key in {'undo','redo','save','export','font','curve','add','delete','hide','down'} else 36)
@@ -218,7 +224,8 @@ class QuickActions(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(0, self, self.sync)
 
     def focused_document(self):
-        return getattr(self.document,'_active_document',None) or self.document
+        from tailor.element_actions import action_document
+        return action_document(self.document)
 
     def jump(self,title,open_add=False):
         doc=self.focused_document()
@@ -259,8 +266,13 @@ class QuickActions(QtWidgets.QWidget):
         doc=self.focused_document()
         if not hasattr(doc,'presentation'):return
         before=copy.deepcopy(doc.presentation.axes['right'])
-        enabled=not (before['visible'] and before['title_visible'])
-        doc.presentation.axes['right'].update(visible=enabled,line_visible=enabled,title_visible=enabled)
+        from tailor.axis_display import axis_display, hide_ticks
+
+        enabled = not axis_display(before)[3]
+        config = doc.presentation.axes['right']
+        if not enabled or not axis_display(before)[0]:
+            hide_ticks(config)
+        config.update(visible=enabled, line_visible=enabled, title_visible=enabled)
         doc.presentation.apply_axes();doc.axis_controls.sync()
         self.sync()
         after=copy.deepcopy(doc.presentation.axes['right'])
@@ -271,6 +283,11 @@ class QuickActions(QtWidgets.QWidget):
         from tailor.text_style_controls import record_view_edit
         record_view_edit(doc,'显示右Y轴与轴标题' if enabled else '隐藏右Y轴与轴标题',before,after,restore)
         doc.main_window.mark_project_dirty()
+
+    def open_templates(self):
+        from tailor.drawing_template_page import show_picker
+
+        show_picker(self)
 
     def open_settings(self):
         from tailor.product_shell import show_settings
@@ -286,17 +303,27 @@ class QuickActions(QtWidgets.QWidget):
         normal, disabled = (
             ("#a6b1c0", "#444c57") if manager().dark() else ("#637080", "#c0c7d0")
         )
+        app = QtWidgets.QApplication.instance()
+        icons = getattr(app, "_curve_rail_icons", None)
+        if icons is None:
+            icons = app._curve_rail_icons = {}
         for key, button in self.buttons.items():
-            accent = {"font": "#2f9958", "curve":"#bb6a22", "delete":"#d34b48", "hide":"#8655b2", "down":"#8655b2", "add":"#35945b"}.get(key, normal)
-            icon = action_icon("plus" if key == "add" else key, self, accent)
-            faded = action_icon("plus" if key == "add" else key, self, disabled)
-            for state in (QtGui.QIcon.Off, QtGui.QIcon.On):
-                icon.addPixmap(
-                    faded.pixmap(48, 48, QtGui.QIcon.Normal, QtGui.QIcon.Off),
-                    QtGui.QIcon.Disabled,
-                    state,
-                )
-            button.setIcon(icon)
+            accent = {"font": "#2f9958", "curve": "#bb6a22", "delete": "#d34b48",
+                      "hide": "#8655b2", "down": "#8655b2", "add": "#35945b"}.get(key, normal)
+            glyph = "plus" if key == "add" else key
+            cache_key = glyph, accent, disabled
+            if cache_key not in icons:
+                icon = action_icon(glyph, self, accent)
+                faded = action_icon(glyph, self, disabled)
+                for state in (QtGui.QIcon.Off, QtGui.QIcon.On):
+                    icon.addPixmap(
+                        faded.pixmap(48, 48, QtGui.QIcon.Normal, QtGui.QIcon.Off),
+                        QtGui.QIcon.Disabled, state,
+                    )
+                icons[cache_key] = icon
+            icon = icons[cache_key]
+            if button.icon().cacheKey() != icon.cacheKey():
+                button.setIcon(icon)
 
     def eventFilter(self, watched, event):
         if event.type() in {QtCore.QEvent.Polish,QtCore.QEvent.StyleChange,QtCore.QEvent.FontChange} and watched.property('railSize'):
@@ -326,7 +353,6 @@ class QuickActions(QtWidgets.QWidget):
             self._bound = True
             self.refresh_icons()
         has_plot = hasattr(self.document, "presentation")
-        self.buttons['plot'].setEnabled(not has_plot)
         focused=self.focused_document()
         kind=getattr(getattr(focused,'advanced_view',None),'cfg',{}).get('kind')
         two_dimensional=hasattr(focused,'axis_controls') and hasattr(focused,'preferences') and not getattr(focused,'_inspector_initializing',False) and kind!='3d'
@@ -340,14 +366,14 @@ class QuickActions(QtWidgets.QWidget):
         advanced=getattr(advanced_root,'advanced_view',None) is not None
         self.buttons['inset'].setEnabled(two_dimensional and not advanced and add is not None and add.isEnabled())
         from tailor.element_actions import target
-        selected = target(self.document) is not None
+        selected = target(focused) is not None
         from tailor.element_button_group import ElementButtons
         for actions in self.document.findChildren(ElementButtons):
             actions.sync()
         self.element_actions.sync()
         self.buttons["delete"].setEnabled(selected)
         # The global hide control also opens restoration by right-click even
-        # with no selected element. Left-click without a target is a no-op.
+        # with no selected element.
         self.buttons["hide"].setEnabled(True)
         self.buttons["home"].setEnabled(has_plot)
         self.buttons["font"].setEnabled(
@@ -422,22 +448,6 @@ class QuickActions(QtWidgets.QWidget):
         doc.main_window.mark_project_dirty()
         if record:
             _record_view_reset(doc, before, [(doc, _view_state(doc))])
-
-    def create_plot(self):
-        if hasattr(self.document,'presentation'):return
-        owner = self.document.main_window
-        sheets = owner.get_data_sheets()
-        if not sheets:
-            return
-        sheet = sheets[0]
-        owner.ui.tabWidget.setCurrentWidget(sheet)
-        picker = sheet.plot_type_picker
-        if picker.mode is None:
-            index = next((i for i in range(sheet.property_tabs.count()) if sheet.property_tabs.tabText(i)=="导入与绘图"),0)
-            sheet.property_tabs.setCurrentIndex(index)
-            owner.statusBar().showMessage("请先选择绘图风格，再点击绘图。",6000)
-        else:
-            picker.draw()
 
     def open_preferences(self, kind):
         prefs = getattr(self.document, "preferences", None)

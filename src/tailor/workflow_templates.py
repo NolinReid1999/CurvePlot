@@ -679,8 +679,6 @@ class WorkflowControls(QtWidgets.QWidget):
         self.fit_preset = combo(
             [('—',None), ('当前图模型', '__current_model__')]+[(p.title, p.key) for p in list_presets()]
             + [
-                ("多峰Gaussian（3峰）", "multi_gaussian_3"),
-                ("多峰Lorentzian（3峰）", "multi_lorentzian_3"),
             ]
         )
         self.guess = CheckButton("每组重新估计拟合初值")

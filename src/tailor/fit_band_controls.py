@@ -100,6 +100,7 @@ class FitBands(QtCore.QObject):
         self.record[1].clicked.disconnect()
         self.record[1].clicked.connect(lambda checked: self.page.remember_open(self.record,checked))
         page.set_open(self.record,self.record[2])
+        page.apply_group_order()
 
     def reveal(self):
         router=getattr(self.plot,'fit_router',None)
@@ -248,6 +249,7 @@ class FitBands(QtCore.QObject):
             model.x_col, model.y_col, model.x_err_col, model.y_err_col = record['settings']['columns']
             model._fit_domain = tuple(record['settings']['domain'])
             model._use_fit_domain = record['settings']['use_domain']
+            model.fit_options = record['settings'].get('fit_options', {})
             fit = StoredFit(record, model)
             xx = record['curve_x']
             x = np.linspace(float(xx[0]), float(xx[-1]), 500)
@@ -265,7 +267,7 @@ class FitBands(QtCore.QObject):
         source, record, _ = entries[key]
         parent = getattr(self.plot, '_inset_parent', self.plot)
         info = parent.model.get_plot_info(source) if parent.presentation.multi else None
-        if record.get('hidden') or (info is not None and not info.visible) or source.id in parent.presentation.extra_settings.get('deleted_curves', []):
+        if record.get('hidden') or source.id in parent.presentation.extra_settings.get('deleted_curves', []):
             self.clear(identity); return
         try:
             if record.get('stale'): raise ValueError('拟合已过期，请重新拟合后显示带。')

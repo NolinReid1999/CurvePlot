@@ -7,6 +7,21 @@ import pandas as pd
 import pyqtgraph as pg
 from PySide6 import QtCore, QtWidgets
 
+
+class PointDetails(QtWidgets.QLabel):
+    """Keep selectable plain feedback with readable paragraph leading."""
+    def setText(self, text):
+        import html
+        self._plain_text = text
+        self.setTextFormat(QtCore.Qt.RichText)
+        super().setText('<p style="line-height:145%;margin:4px 0">' + html.escape(text).replace('\n', '<br>') + '</p>')
+
+    def text(self):
+        return getattr(self, '_plain_text', '')
+
+    def clear(self):
+        self.setText('')
+
 from tailor.compact_controls import point_selection_grid, toggle_button
 from tailor.selection_history import selection_edit
 
@@ -33,7 +48,7 @@ class PointInspector(QtCore.QObject):
         self.single.toggled.connect(self.sync_mode)
         self.continuous.toggled.connect(self.sync_mode)
         self.enabled.toggled.connect(self.enable_mode)
-        self.details = QtWidgets.QLabel("", group)
+        self.details = PointDetails("", group)
         self.details.setWordWrap(True)
         self.details.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.details.hide()
@@ -74,6 +89,18 @@ class PointInspector(QtCore.QObject):
         )
         layout.addWidget(group)
         self.update_range()
+        from tailor.application_events import install
+        install(self, (QtCore.QEvent.KeyPress,))
+
+    def eventFilter(self, watched, event, kind=None):
+        if (event.type() == QtCore.QEvent.KeyPress and event.key() == QtCore.Qt.Key_Escape
+                and self.enabled.isChecked() and self.plot.isVisible()
+                and isinstance(watched, QtWidgets.QWidget)
+                and watched.window() is self.plot.window()):
+            self.enabled.setChecked(False)
+            event.accept()
+            return True
+        return False
 
     def sync_mode(self, *args):
         if self.sender() in (self.single, self.continuous) and self.sender().isChecked():

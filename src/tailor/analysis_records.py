@@ -14,16 +14,53 @@ from PySide6 import QtCore, QtWidgets
 
 def values_hash(values):
     series = pd.Series(values)
-    finite = np.flatnonzero(series.notna().to_numpy())
-    series = series.iloc[: int(finite[-1]) + 1] if len(finite) else series.iloc[:0]
+    populated = series.notna().to_numpy()
+    if len(populated) and not populated[-1]:
+        trim = len(populated) - int(np.argmax(populated[::-1])) if populated.any() else 0
+        series = series.iloc[:trim]
     return xxhash.xxh3_64(
         pd.util.hash_pandas_object(series, index=False).to_numpy().tobytes()
     ).hexdigest()
 
 
-def input_signature(owner, recipe):
+class ColumnHashes(QtCore.QObject):
+    """Invalidate only edited data; browsing results must not rehash the table."""
+
+    def __init__(self, model):
+        super().__init__(model)
+        self.model = model
+        self.cache = {}
+        model.dataChanged.connect(self.invalidate)
+        for signal in (model.modelReset, model.rowsInserted, model.rowsRemoved, model.columnsRemoved):
+            signal.connect(self.clear)
+
+    def clear(self, *args):
+        keys = self.model.replaying_appended_columns
+        if keys:
+            for key in keys:
+                self.cache.pop(key, None)
+        else:
+            self.cache.clear()
+
+    def invalidate(self, first, last, roles=()):
+        for key in self.model.columnLabels()[first.column():last.column() + 1]:
+            self.cache.pop(key, None)
+
+    def get(self, key):
+        if key not in self.cache:
+            self.cache[key] = values_hash(self.model.data_model.get_column(key))
+        return self.cache[key]
+
+
+def column_hash(sheet, key):
+    model = sheet.model
+    if not hasattr(model, "_analysis_hashes"):
+        model._analysis_hashes = ColumnHashes(model)
+    return model._analysis_hashes.get(key)
+
+
+def input_references(owner, recipe):
     sheets = {s.id: s for s in owner.get_data_sheets()}
-    digest = xxhash.xxh3_64()
     refs = [(c["sheet"], c["key"]) for c in recipe["objects"]]
     refs += [(c["sheet"], c["xkey"]) for c in recipe["objects"] if c.get("xkey")]
     reference = recipe["options"].get("reference")
@@ -31,13 +68,21 @@ def input_signature(owner, recipe):
         refs.append(tuple(reference))
         sheet = sheets.get(reference[0])
         if sheet:
-            _, xkey = sheet.processing_controls.x_values(sheet, reference[1])
+            _, xkey = sheet.processing_controls.x_values(
+                sheet, reference[1], x_override=recipe["options"].get("reference_x")
+            )
             if xkey:
                 refs.append((sheet.id, xkey))
-    for sid, key in sorted(set(refs)):
+    return refs
+
+
+def input_signature(owner, recipe, *, refs=None):
+    sheets = {s.id: s for s in owner.get_data_sheets()}
+    digest = xxhash.xxh3_64()
+    for sid, key in sorted(set(refs if refs is not None else input_references(owner, recipe))):
         sheet = sheets[sid]
         digest.update(f"{sid}:{key}:".encode())
-        digest.update(values_hash(sheet.model.data_model.get_column(key)).encode())
+        digest.update(column_hash(sheet, key).encode())
         digest.update(
             np.asarray(
                 sorted(sheet.model.data_model._excluded.get(key, ())), dtype=np.int64
@@ -76,7 +121,7 @@ def stale(owner, record):
         if input_signature(owner, record["recipe"]) != record["recipe"]["signature"]:
             return True
         return any(
-            values_hash(sheet.model.data_model.get_column(key)) != expected
+            column_hash(sheet, key) != expected
             for sheet, key, _slot, expected in record["outputs"]
         )
     except (ValueError, KeyError, TypeError):
@@ -200,9 +245,13 @@ class AnalysisMonitor(QtCore.QObject):
         self.pages = []
 
     def attach(self, sheet):
-        sheet.model.historyChanged.connect(lambda: self.timer.start())
+        sheet.model.historyChanged.connect(
+            lambda: self.timer.start(0 if sheet.model._replayed_result_columns else 250)
+        )
 
     def scan(self):
+        if self.timer.interval() == 0:
+            self.timer.setInterval(250)
         from tailor.result_pages import refresh_processing
 
         refresh_processing(self.owner)

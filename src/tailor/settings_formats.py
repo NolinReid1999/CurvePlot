@@ -49,7 +49,7 @@ def build(widget):
     form = card(root, '曲线与数据点')
     for key, label, control in (
         ('mode', '绘制方式', combo(MODE_ITEMS, curve.mode, lambda v: put('curve', 'mode', v))),
-        ('line_width', '线条宽度', spin(curve.line_width, .1, 20, lambda v: put('curve', 'line_width', v))),
+        ('line_width', '线条宽度', spin(curve.line_width, .1, 20, lambda v: put('curve', 'line_width', v), 2)),
         ('line_style', '线条样式', combo(LINE_STYLES, curve.line_style, lambda v: put('curve','line_style',v))),
         ('color', '默认颜色', color(curve.color, lambda v: put('curve', 'color', v))),
         ('opacity', '不透明度', spin(curve.opacity*100, 0, 100, lambda v: put('curve', 'opacity', v/100), 0)),

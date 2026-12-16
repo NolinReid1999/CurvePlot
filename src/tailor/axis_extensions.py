@@ -201,6 +201,7 @@ def wrap_display_items(presentation, additional=None):
                                 c.get("break_low"),
                                 c.get("break_high"),
                                 c.get("break_ratio"),
+                                c.get("break_reference_span"),
                                 c.get("log"),
                             )
                             for c in (cx, cy)
@@ -230,11 +231,12 @@ def wrap_display_items(presentation, additional=None):
 
                 item._getDisplayDataset = types.MethodType(dataset, item)
             item._curve_break_token = None
+            item._curve_break_settings = tuple(presentation.axes[k] for k in keys)
             if not hasattr(item, "_curve_break_clip"):
                 item._curve_break_clip = item.opts.get("clipToView", False)
             if any(presentation.axes[k].get("break_enabled") for k in keys):
                 item.setClipToView(False)
-                item.setDownsampling(auto=True, method="peak")
+                item.setDownsampling(auto=getattr(item,'_curve_ordered_x',True), method="peak")
                 item.opts["connect"] = "finite"
             else:
                 item.setClipToView(item._curve_break_clip)
@@ -446,9 +448,20 @@ class AdvancedAxes(QtCore.QObject):
         self.plot._block_range_signal = True
         try:
             for box, keys, values in ranges:
-                x, y = [display(v, pres.axes[k]) for v, k in zip(values, keys)]
-                if np.isfinite(x).all() and np.isfinite(y).all():
-                    box.setRange(xRange=x, yRange=y, padding=0, disableAutoRange=True)
+                # A right-Y break must not write any X range. Linked auxiliary
+                # views propagate setRange back into their shared horizontal
+                # viewport, causing X shifts/cropping as the axis layout changes.
+                edited=self.control.current
+                targets={edited}
+                if not pres.multi:
+                    if edited in {'x','top'}:targets={'x','top'}
+                    else:targets={'y','right'}
+                updates={}
+                for dimension,key,physical_values in zip(('xRange','yRange'),keys,values):
+                    if key in targets:
+                        mapped=display(physical_values,pres.axes[key])
+                        if np.isfinite(mapped).all():updates[dimension]=mapped
+                if updates:box.setRange(**updates,padding=0,disableAutoRange=True)
         finally:
             self.plot._block_range_signal = False
         for key, side in AXES.items():

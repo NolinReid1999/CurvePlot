@@ -71,6 +71,7 @@ class ProcessingHistory:
                     elif isinstance(widget,QtWidgets.QAbstractSpinBox):widget.setValue(state[name])
                     else:widget.setChecked(state[name])
             for title in c.methods:c.sync_method(title)
+            c.sync_reference_inputs()
             from tailor.choice_buttons import ChoiceButtons
             for choices in c.findChildren(ChoiceButtons):choices.sync()
             c.sync_objects_text()

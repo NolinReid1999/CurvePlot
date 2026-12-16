@@ -88,7 +88,8 @@ def fit_selected_columns(sheet):
     ]
     ys = [c for c in columns if roles[c] not in {"X", "XErr", "YErr"}]
     if not ys:
-        window.statusBar().showMessage("请先点击列字母选择 Y 列；按住 ⌘ 可选择多列。")
+        from tailor.platform_shortcuts import multi_select_modifier
+        window.statusBar().showMessage(f"请先点击列字母选择 Y 列；按住 {multi_select_modifier()} 可选择多列。")
         return
     from tailor.fit_presets import list_presets
     from tailor.graph_controls import combo

@@ -30,16 +30,15 @@ class TextDrag(QtCore.QObject):
         if getattr(self.plot, "_graph_disposed", False):
             return
         for key, label in self.targets():
-            old = getattr(label, "_curve_drag_offset", QtCore.QPointF())
-            offset = self.plot.presentation.text_offsets.get(key, [0, 0])
-            value = QtCore.QPointF(*offset)
-            # Axis geometry may have reset label placement; keep a separate native base.
-            if label.pos() != getattr(label, "_curve_drag_result", None):
-                label._curve_drag_base = label.pos()
-            base = getattr(label, "_curve_drag_base", label.pos() - old)
-            label.setPos(base + value)
-            label._curve_drag_offset = value
-            label._curve_drag_result = label.pos()
+            self.restore_label(key, label)
+
+    def restore_label(self, key, label, *, native_position=False):
+        offset = QtCore.QPointF(*self.plot.presentation.text_offsets.get(key, (0, 0)))
+        # An axis title edit recalculates the native center, even when the view size is unchanged.
+        if native_position or label.pos() != getattr(label, "_curve_drag_result", None):
+            label._curve_drag_base = label.pos()
+        label.setPos(getattr(label, "_curve_drag_base", label.pos()) + offset)
+        label._curve_drag_result = label.pos()
 
     def eventFilter(self, view, event):
         if getattr(self.plot, "_graph_disposed", False):
@@ -86,9 +85,6 @@ class TextDrag(QtCore.QObject):
                 old[1] + delta.y(),
             ]
             label._curve_drag_result = label.pos()
-            label._curve_drag_offset = QtCore.QPointF(
-                *self.plot.presentation.text_offsets[key]
-            )
             return True
         elif t == QtCore.QEvent.MouseButtonRelease and self.drag:
             key, label, start, base, before = self.drag
@@ -120,6 +116,9 @@ class TextDrag(QtCore.QObject):
                     self.drag = None
                     self.select_target(key,open_editor=True)
                     return True
+            select = getattr(self.plot, '_select_presentation', None)
+            if select and select(event, legend_position=pos):
+                return True
         return False
 
     def select_target(self,key,open_editor=False):

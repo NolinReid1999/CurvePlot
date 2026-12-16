@@ -2,6 +2,7 @@
 
 import copy
 import json
+import numpy as np
 from dataclasses import replace
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -78,12 +79,39 @@ class Presets(QtWidgets.QWidget):
 
 
 class CurveEditor(QtWidgets.QWidget):
-    def __init__(self, host, *, deferred=False):
+    _ui_fields = frozenset(('advanced_card','cap','closed_fill','closed_opacity','color','color_palette',
+        'fill','fill_palette','form','join','marker','marker_fill','mode','opacity','pattern','size','stair','step','width'))
+
+    def __init__(self, host, *, deferred=False, lazy=False):
         super().__init__()
+        self.host, self.loading = host, False
+        self._lazy_pending = lazy
+        if lazy:
+            self._build_steps = iter(())
+            return
         self._build_steps = self._build(host)
         if not deferred:
             for _ in self._build_steps:
                 pass
+
+    def __getattr__(self, name):
+        if name in self._ui_fields and self.__dict__.get('_lazy_pending', False):
+            self.ensure_built()
+            return self.__dict__[name]
+        raise AttributeError(name)
+
+    def ensure_built(self):
+        if not self._lazy_pending:
+            return
+        self._lazy_pending = False
+        loading = self.loading
+        for _ in self._build(self.host):
+            pass
+        self.loading = loading
+
+    def showEvent(self, event):
+        self.ensure_built()
+        super().showEvent(event)
 
     def _build(self, host):
         self.host = host
@@ -116,7 +144,7 @@ class CurveEditor(QtWidgets.QWidget):
         )
         self.join = combo([("圆", "round"), ("斜角", "bevel"), ("尖角", "miter")])
         self.fill = toggle_button("曲线下方填充")
-        self.marker_fill = toggle_button("填充数据点")
+        self.hollow_marker = toggle_button("空心")
         self.step = QtWidgets.QSpinBox()
         self.step.setRange(1, 10000)
         self.stair = toggle_button("阶梯线")
@@ -144,7 +172,7 @@ class CurveEditor(QtWidgets.QWidget):
             ("样式", patterns),
             ("颜色", self.color_palette),
             ("线宽", row(self.width, "px")),
-            ("点形状", self.marker),
+            ("点形状", row(self.marker, self.hollow_marker)),
             ("点大小", row(self.size, "px")),
             ("不透明度", row(self.opacity, "%")),
         ):
@@ -173,9 +201,9 @@ class CurveEditor(QtWidgets.QWidget):
         self.fill.setText('填充颜色')
         self.fill.setToolTip('开启或关闭曲线与零基线之间的填充；右侧设置填充颜色。')
         advanced.addRow(row(self.fill,self.fill_palette))
-        self.marker_fill.setToolTip('控制点标记的实心/空心；仅散点或折线加散点可用。')
+        self.hollow_marker.setToolTip('只显示点形状的描边；适用于散点和带点折线。')
         self.stair.setToolTip('以水平台阶连接相邻点，不修改原始数据或进行插值。')
-        advanced.addRow(row(self.marker_fill,self.stair))
+        advanced.addRow(row(self.stair))
         advanced.addRow("标记间隔", row(self.step,"点"))
         self.advanced_card=card("高级绘图", advanced)
         self.form.addRow(self.advanced_card)
@@ -185,7 +213,7 @@ class CurveEditor(QtWidgets.QWidget):
             c.activated.connect(self.apply)
         for c in (self.width, self.size, self.opacity, self.step):
             c.valueChanged.connect(self.apply)
-        for c in (self.fill, self.marker_fill, self.stair):
+        for c in (self.fill, self.hollow_marker, self.stair):
             c.toggled.connect(self.apply)
 
     def spec(self):
@@ -201,7 +229,7 @@ class CurveEditor(QtWidgets.QWidget):
             "join": self.join.currentData(),
             "fill": self.fill.isChecked(),
             "fill_color": self.fill_palette.value or "#cfe8ff",
-            "marker_fill": self.marker_fill.isChecked(),
+            "marker_fill": not self.hollow_marker.isChecked(),
             "marker_step": self.step.value(),
             "step_mode": self.stair.isChecked(),
         }
@@ -233,7 +261,7 @@ class CurveEditor(QtWidgets.QWidget):
         self.size.setValue(style.marker_size)
         self.opacity.setValue(style.opacity * 100)
         self.fill.setChecked(style.fill)
-        self.marker_fill.setChecked(style.marker_fill)
+        self.hollow_marker.setChecked(not style.marker_fill)
         self.step.setValue(style.marker_step)
         self.stair.setChecked(style.step_mode)
         for c in (
@@ -243,7 +271,7 @@ class CurveEditor(QtWidgets.QWidget):
             self.cap,
             self.join,
             self.fill,
-            self.marker_fill,
+            self.hollow_marker,
             self.step,
             self.stair,
         ):
@@ -280,6 +308,7 @@ class CurveEditor(QtWidgets.QWidget):
             "inset_connection",
             "inset_source",
             "inset_plot",
+            "measurement",
         }
         self.fill_palette.setEnabled(not restricted)
         background = kind == "legend_background"
@@ -288,19 +317,25 @@ class CurveEditor(QtWidgets.QWidget):
         self.color_palette.setEnabled(True)
         self.pattern.setEnabled(not background and mode != "scatter" and kind != "axis")
         self.opacity.setEnabled(kind != "axis")
-        self.width.setEnabled(not background and mode != "scatter")
+        hollow_scatter = not restricted and mode == "scatter" and self.hollow_marker.isChecked()
+        self.width.setEnabled(not background and (mode != "scatter" or hollow_scatter))
+        self.width.setToolTip(
+            "调整空心点的描边宽度。" if hollow_scatter else
+            "调整折线和空心点的描边宽度。" if mode == "line_scatter" and self.hollow_marker.isChecked() else
+            "调整线条宽度。"
+        )
         self.marker.setEnabled(not restricted and mode in {"scatter", "line_scatter"})
         self.size.setEnabled(not restricted and mode in {"scatter", "line_scatter"})
         for widget in (
             self.cap,
             self.join,
             self.fill,
-            self.marker_fill,
+            self.hollow_marker,
             self.step,
             self.stair,
         ):
             widget.setEnabled(not restricted)
-        self.marker_fill.setEnabled(not restricted and mode in {'scatter','line_scatter'})
+        self.hollow_marker.setEnabled(not restricted and mode in {'scatter','line_scatter'})
         self.step.setEnabled(not restricted and mode in {'scatter','line_scatter'})
         self.stair.setEnabled(not restricted and mode in {'line','line_scatter','area','step'})
         self.fill.setEnabled(not restricted and mode in {'line','line_scatter','area','step'})
@@ -309,11 +344,17 @@ class CurveEditor(QtWidgets.QWidget):
         if kind == 'band':
             for widget in (self.mode, self.pattern, self.width, self.marker,
                            self.size, self.cap, self.join, self.fill,
-                           self.marker_fill, self.step, self.stair,
+                           self.hollow_marker, self.step, self.stair,
                            self.fill_palette, self.closed_fill, self.closed_opacity):
                 widget.setEnabled(False)
+        if kind == "measurement":
+            point = self.host.curve_target[1] == "point"
+            self.size.setEnabled(point)
+            self.opacity.setEnabled(not point)
+            self.pattern.setEnabled(not point)
+            self.width.setEnabled(not point)
         for preset in self.findChildren(Presets):
-            preset.setEnabled(kind != 'band')
+            preset.setEnabled(kind not in {"band", "measurement"})
 
         if kind == "advanced":
             cfg = self.host.plot.advanced_view.cfg
@@ -334,7 +375,7 @@ class CurveEditor(QtWidgets.QWidget):
                     self.cap,
                     self.join,
                     self.fill,
-                    self.marker_fill,
+                    self.hollow_marker,
                     self.step,
                     self.stair,
                 ):
@@ -373,7 +414,7 @@ class CurveEditor(QtWidgets.QWidget):
                     self.cap,
                     self.join,
                     self.fill,
-                    self.marker_fill,
+                    self.hollow_marker,
                     self.step,
                     self.stair,
                 ):
@@ -433,7 +474,8 @@ class PreferenceHost(QtWidgets.QStackedWidget):
         self.font_layout.addStretch()
         self.curve_page, layout, self.curve_title = self.page("线条偏好")
         yield
-        self.curve_editor = CurveEditor(self, deferred=True)
+        import sys
+        self.curve_editor = CurveEditor(self, deferred=True, lazy=sys.platform == 'win32')
         yield from self.curve_editor._build_steps
         layout.addWidget(self.curve_editor)
         layout.addStretch()
@@ -506,6 +548,9 @@ class PreferenceHost(QtWidgets.QStackedWidget):
             )
 
     def select_font(self, editor, title):
+        # Mounting can happen while the containing preferences page is hidden,
+        # so QWidget.showEvent is not a reliable first-use boundary.
+        editor.ensure_built()
         follow=self.preference_mode() is not None
         self.font_target = (editor, title)
         old = self.editor
@@ -628,7 +673,7 @@ class PreferenceHost(QtWidgets.QStackedWidget):
             return
         if open_page:
             self.remember_inspector()
-        self.curve_target = (kind, value)
+        self.remember_curve_target(kind, value)
         if kind == "all":
             self.plot._selected_drawn_key = None
             self.plot.curve_selection.current = None
@@ -698,7 +743,7 @@ class PreferenceHost(QtWidgets.QStackedWidget):
         )
         if kind=='band':
             self.plot.extras.bands.reveal()
-        else:
+        elif kind not in {"measurement", "data", "drawn"}:
             reveal_section(self.plot, page, title)
         if open_page:
             self.setCurrentWidget(self.curve_page)
@@ -716,6 +761,8 @@ class PreferenceHost(QtWidgets.QStackedWidget):
         self.select_curve(*self.curve_target, open_page=True)
 
     def target_name(self, kind, value):
+        if kind == "measurement":
+            return self.plot.measurements.style_name(value)
         if kind == 'band':
             key, band_kind = value
             entry = self.plot.extras.bands.entries().get(key)
@@ -763,34 +810,59 @@ class PreferenceHost(QtWidgets.QStackedWidget):
             return display(value.data_sheet.model, value.model.y_col)
         return value.name if value else "曲线"
 
+    def remember_curve_target(self, kind, value):
+        self.curve_target = (kind, value)
+        self._selected_fit_curve = None
+        if kind != "drawn":
+            return
+        from tailor.fit_workflow import fit_owner
+
+        owner = fit_owner(self.plot, value)
+        if owner is not None and any(record["id"] == owner[1] for record in owner[0].fit_records):
+            component = value.rsplit(":", 1)[-1] if "component:" in value else None
+            self._selected_fit_curve = (*owner, component)
+
     def refresh_targets(self):
         if not hasattr(self, "targets"):
             return
-        with QtCore.QSignalBlocker(self.targets):
-            self.targets.clear()
-            self.targets.addItem('—',('none',None))
-            from tailor.choice_catalog import sorted_sources
-            sources = sorted_sources(self.plot)
-            for source in sources:
-                if source.id in self.plot.presentation.extra_settings.get("deleted_curves", []):
-                    continue
-                self.targets.addItem(self.target_name("data", source), ("data", source))
-            for key, (item, name) in available_curves(self.plot,include_hidden=False).items():
-                if key != "data" and not key.endswith(":data"):
-                    self.targets.addItem(name, ("drawn", key))
-            if self.targets.count()>1:self.targets.addItem("全部曲线", ("all", None))
-            from tailor.choice_catalog import sort_combo
-            sort_combo(self.targets)
-            for i in range(self.targets.count()):
-                if self.targets.itemData(i) == self.curve_target:
-                    self.targets.setCurrentIndex(i)
-                    break
+        from tailor.choice_catalog import curve_visible, sorted_sources, sync_choices, title_rank
+        from tailor.fit_workflow import fit_curve_key
+
+        catalog = available_curves(self.plot, include_hidden=False)
+        choices = [(self.target_name("data", source), ("data", source))
+                   for source in sorted_sources(self.plot)]
+        choices = [(name, key) for name, key in choices if name]
+        choices.extend((name, ("drawn", key)) for key, (_, name) in catalog.items()
+                       if key != "data" and not key.endswith(":data"))
+        choices.sort(key=lambda entry: title_rank(entry[0]))
+        if choices:
+            choices.insert(0, ("全部曲线", ("all", None)))
+        choices.insert(0, ("—", ("none", None)))
+        saved_fit = getattr(self, "_selected_fit_curve", None)
+        pending = False
+        if saved_fit is not None and self.curve_target[0] == "drawn":
+            key = fit_curve_key(self.plot, *saved_fit)
+            if key in catalog:
+                previous = self.curve_target[1]
+                self.curve_target = ("drawn", key)
+                self._curve_allowed = True
+                if self.plot._selected_drawn_key in (previous, None):
+                    changed = self.plot.curve_selection.override_item is not catalog[key][0]
+                    self.plot._selected_drawn_key = key
+                    self.plot.curve_selection.override_item = catalog[key][0]
+                    if changed:
+                        self.plot.curve_selection.refresh()
+            else:
+                pending = key is not None and curve_visible(self.plot, key)
+                self.curve_target = ("drawn", key)
+        sync_choices(self.targets, choices, self.curve_target)
         if self.targets.currentIndex()==0 and self.curve_target[0] in {'data','drawn','all'}:
             self.plot._selected_drawn_key=None
             self.plot.curve_selection.current=None
             self.plot.curve_selection.override_item=None
             self.plot.curve_selection.refresh()
-            self.curve_target=('none',None)
+            if not pending:
+                self.remember_curve_target('none', None)
             self._curve_allowed=False
         self.curve_editor.setEnabled(self._curve_allowed)
         if not self._curve_allowed:
@@ -799,7 +871,7 @@ class PreferenceHost(QtWidgets.QStackedWidget):
                     box.setPlaceholderText('—');box.setCurrentIndex(-1)
 
     def clear_curve_target(self):
-        self.curve_target=('none',None)
+        self.remember_curve_target('none', None)
         self._curve_allowed=False
         text=getattr(self.plot,'text_selection',None)
         annotation=getattr(self.plot,'annotations',None)
@@ -810,28 +882,70 @@ class PreferenceHost(QtWidgets.QStackedWidget):
         if hasattr(self.plot,'quick_actions'):self.plot.quick_actions.sync()
 
     def sync_curve_context(self,kind,value):
-        ref=None
-        if kind=='data' and value is not None:ref=(value.data_sheet.id,value.model.y_col)
-        elif kind=='drawn':
-            from tailor.fit_workflow import fit_owner
-            fitted=fit_owner(self.plot,value)
+        if kind not in {'data', 'drawn'} or value is None:
+            return
+        from tailor.choice_catalog import curve_column
+        from tailor.fit_workflow import fit_owner
+
+        plot = self.plot
+        source = value if kind == 'data' else None
+        fit_key = None
+        if kind == 'data':
+            key = f'plot:{source.id}:data' if plot.presentation.multi else 'data'
+            ref = (source.data_sheet.id, source.model.y_col)
+        else:
+            key = value
+            fitted = fit_owner(plot, key)
             if fitted:
-                source,identifier=fitted
-                record=next((r for r in source.fit_records if r['id']==identifier),None)
-                if record:
-                    from tailor.fit_results import curve_column
-                    key = curve_column(record, value)
-                    if key in source.data_sheet.model.columnLabels():
-                        ref = (source.data_sheet.id, key)
-        control=getattr(self.plot,'processing_controls',None)
-        if ref and control is not None:
-            control.targets=[ref];control.sync_objects_text()
-        elif control is not None and kind=='drawn' and (':component:' in value or value.startswith('component:')):
-            control.targets=[];control.sync_objects_text()
+                source, identifier = fitted
+                fit_key = f'{source.id}:{identifier}'
+            column = curve_column(plot, key)
+            sheets = plot.main_window.get_data_sheets() if column else ()
+            ref = next(((sheet.id, column[1]) for sheet in sheets if sheet.model is column[0]), None)
+
+        control = getattr(plot, 'processing_controls', None)
+        if ref is not None and control is not None:
+            control.targets = [ref]
+            control.sync_objects_text()
+        elif control is not None and (':component:' in key or key.startswith('component:')):
+            control.targets = []
+            control.sync_objects_text()
+
+        legend = getattr(plot, 'legend_controls', None)
+        if legend is not None:
+            matches = plot.presentation.legend.get('matches', {})
+            candidates = [key, *(entry for entry, target in matches.items() if target == key)]
+            match = next((entry for entry in candidates if legend.target.findData(entry) >= 0), None)
+            if match is not None:
+                legend.select_entry(match)
+        if fit_key is not None:
+            if plot.presentation.multi and source is not None:
+                manager = plot.curve_manager
+                manager.curves.setCurrentIndex(max(0, manager.curves.findData(source)))
+            plot.axis_controls.sync()
+            bands = getattr(getattr(plot, 'extras', None), 'bands', None)
+            if bands is not None:
+                bands.refresh_choices(bands.entries())
+                index = bands.choice.findData(fit_key)
+                if index >= 0 and bands.selected() != fit_key:
+                    bands.choose(index)
+            exporter = getattr(plot, 'export_controls', None)
+            if exporter is not None:
+                exporter.refresh()
+                index = exporter.choice.findData(fit_key)
+                if index >= 0:
+                    exporter.choice.setCurrentIndex(index)
+                    exporter.sync_enabled()
+        measurements = getattr(plot, 'measurements', None)
+        if measurements is not None:
+            measurement_fit = f'fit:{fit_key}' if fit_key is not None else None
+            measurements.follow_curve(key if kind == 'data' else measurement_fit, measurement_fit)
 
     def curve_style(self, target=None):
         kind, value = target or self.curve_target
         p = self.plot
+        if kind == "measurement":
+            return p.measurements.curve_style(value)
         if kind == 'band':
             return p.extras.bands.style(value)
         if kind == "advanced":
@@ -955,15 +1069,23 @@ class PreferenceHost(QtWidgets.QStackedWidget):
             )
         return value.curve_style
 
-    @view_transaction("线条偏好")
     def apply_curve(self, spec):
+        kind, value = self.curve_target
+        if kind == "measurement":
+            return self.plot.measurements.apply_curve_style(value, spec)
+        return self.apply_plot_curve(spec)
+
+    @view_transaction("线条偏好")
+    def apply_plot_curve(self, spec):
         p = self.plot
         kind, value = self.curve_target
         changes=dict(spec)
         has_annotation_fill='annotation_fill' in changes
         annotation_fill=changes.pop('annotation_fill',None)
         annotation_fill_opacity=changes.pop('annotation_fill_opacity',None)
-        spec={**self.curve_style().to_dict(),**changes}
+        previous_style = self.curve_style().to_dict()
+        spec={**previous_style,**changes}
+        changed_fields = {key for key, value in spec.items() if previous_style.get(key) != value}
         if kind == 'band':
             p.extras.bands.apply_style(value, spec)
         elif kind == "advanced":
@@ -1064,7 +1186,9 @@ class PreferenceHost(QtWidgets.QStackedWidget):
                 info = p.model.get_plot_info(value)
                 info.style = style.to_dict()
                 info.color = style.color
-                p.draw_plot()
+                stroke = {'color', 'line_width', 'line_style', 'opacity', 'cap', 'join'}
+                if not (changed_fields <= stroke and p.refresh_source_stroke(value)):
+                    p.draw_plot()
             else:
                 from tailor.curve_controls import apply_style
 
@@ -1116,6 +1240,15 @@ def available_curves(plot, include_hidden=True):
             or key.startswith("custom:")
         ):
             return
+        # The old active item can still be present as a mirror until the next
+        # draw. Only the current key for that stored result is selectable.
+        fit_key = key.split(":fit:", 1)[-1] if ":fit:" in key else key.removeprefix("fit:")
+        if fit_key.isdecimal() and (key.startswith("fit:") or ":fit:" in key):
+            from tailor.fit_workflow import fit_owner
+
+            fitted = fit_owner(plot, key)
+            if fitted is None or fitted[0].active_fit_id == fitted[1]:
+                return
         if item.xData is None or not len(item.xData):
             # A saved fit is a real target before the queued graph repaint.
             from tailor.fit_workflow import fit_owner
@@ -1141,6 +1274,9 @@ def available_curves(plot, include_hidden=True):
             if item is not None:
                 key=getattr(item,'_legend_key',None)
                 if key not in catalog:add(key,item)
+        for key, (item, _) in getattr(plot, "_fit_mirrors", {}).items():
+            if key not in catalog:
+                add(key, item)
     for key, (item, name) in getattr(
         plot.presentation, "_hidden_legend_rows", {}
     ).items():
@@ -1155,7 +1291,7 @@ def available_curves(plot, include_hidden=True):
 def apply_legend_samples(plot):
     import pyqtgraph as pg
 
-    from tailor.line_styles import curve_pen
+    from tailor.line_styles import curve_pen, marker_pen
 
     cfg = plot.presentation.legend
     catalog = available_curves(plot)
@@ -1171,6 +1307,7 @@ def apply_legend_samples(plot):
         if spec:
             color = QtGui.QColor(spec["color"])
             color.setAlphaF(spec.get("opacity", 1))
+            filled = spec.get("marker_fill", True)
             opts = {
                 "pen": None
                 if spec["mode"] == "scatter"
@@ -1179,8 +1316,8 @@ def apply_legend_samples(plot):
                 if spec["mode"] in {"scatter", "line_scatter"}
                 else None,
                 "symbolSize": spec["marker_size"],
-                "symbolPen": color,
-                "symbolBrush": color if spec.get("marker_fill", True) else None,
+                "symbolPen": marker_pen(color, spec["line_width"], filled),
+                "symbolBrush": color if filled else None,
             }
         elif source is not None:
             opts = getattr(source,'_curve_legend_options',None) or {
@@ -1189,6 +1326,12 @@ def apply_legend_samples(plot):
             }
         else:
             opts = {"pen": pg.mkPen("#9ca3af", width=1.5), "symbol": None}
+        # Marker decimation stores one symbol per data point. A legend sample
+        # has a single point and needs one representative visible marker.
+        opts = dict(opts)
+        symbols = opts.get('symbol')
+        if isinstance(symbols, (list, tuple, np.ndarray)):
+            opts['symbol'] = next((symbol for symbol in symbols if symbol is not None), None)
         # ItemSample reads PlotDataItem.scatter.opts for native marker paint.
         # Empty PlotDataItem proxies never propagate their symbol options there.
         proxy = pg.PlotDataItem([0], [0], **opts)
@@ -1321,10 +1464,18 @@ def setup_preferences(plot, graph, annotation, deferred=False):
 
 
 def _preference_sections(plot, graph, annotation):
+    from tailor.inspector_slots import InspectorSlot, splitter_for
+
     tabs = plot.property_tabs
     host = getattr(plot, "_preference_container", None)
-    splitter = (host or tabs).parentWidget()
-    slot = splitter.indexOf(host or tabs) if isinstance(splitter, QtWidgets.QSplitter) else -1
+    anchor = host or tabs
+    parent = anchor.parentWidget()
+    splitter = splitter_for(anchor)
+    slot = (
+        splitter.indexOf(parent if isinstance(parent, InspectorSlot) else anchor)
+        if isinstance(splitter, QtWidgets.QSplitter)
+        else -1
+    )
     if host is None:
         host = PreferenceHost(plot, None)
         host.graph = graph
@@ -1336,7 +1487,10 @@ def _preference_sections(plot, graph, annotation):
     host.parking = QtWidgets.QWidget(plot)
     host.parking.setObjectName("hiddenLegacyControls")
     host.parking.hide()
-    if isinstance(splitter, QtWidgets.QSplitter) and splitter.indexOf(host) < 0:
+    if isinstance(parent, InspectorSlot):
+        if parent.indexOf(host) < 0:
+            parent.addWidget(host)
+    elif isinstance(splitter, QtWidgets.QSplitter) and splitter.indexOf(host) < 0:
         splitter.insertWidget(slot, host)
     elif not isinstance(splitter, QtWidgets.QSplitter):
         raise TypeError("属性面板容器无效")
@@ -1385,11 +1539,23 @@ def _preference_sections(plot, graph, annotation):
     graph.open_layout.insertWidget(0, card)
 
     def selected(i):
+        target = host.targets.itemData(i)
+        if target is None:
+            return
         plot.annotations.select(None)
         plot.text_selection.select(None)
         if hasattr(plot, "extras"):
             plot.extras.collection.select(None)
-        host.select_curve(*host.targets.itemData(i))
+        kind, value = target
+        if kind == "data":
+            plot.curve_selection.select(value)
+        if kind == "drawn":
+            from tailor.fit_workflow import pick
+
+            item = drawn_item(plot, value)
+            if item is not None and pick(plot, value, item):
+                return
+        host.select_curve(kind, value)
 
     host.targets.activated.connect(selected)
     # Existing axis and legend editors are parked until opened in the shared page.
@@ -1488,6 +1654,7 @@ def _preference_sections(plot, graph, annotation):
         from tailor.trend_controls import TrendControls
 
         trend = TrendControls(plot)
+        yield
         fit = next(
             (tabs.widget(i) for i in range(tabs.count()) if tabs.tabText(i) == "拟合"),
             None,
@@ -1499,6 +1666,7 @@ def _preference_sections(plot, graph, annotation):
     # Normalize heights once without resetting any layout/margins or icon groups.
     from tailor.fold_panel import normalize_control_heights
     normalize_control_heights(host)
+    yield
     from tailor.label_alignment import align_labels, protected
     for page in (graph, plot.axis_controls, annotation):
         for record in page.sections:
@@ -1518,6 +1686,9 @@ def _preference_sections(plot, graph, annotation):
         graph.sections[a],graph.sections[b]=second,first
         graph.open_layout.removeWidget(first[0]);graph.open_layout.removeWidget(second[0])
         for index,widget in sorted(((ia,second[0]),(ib,first[0]))):graph.open_layout.insertWidget(index,widget)
+
+    graph.apply_group_order()
+    plot.axis_controls.apply_group_order()
 
 
 def rendered_curve_style(item):
@@ -1557,7 +1728,7 @@ def apply_drawn_styles(plot):
     for key, (item, _caption) in available_curves(plot).items():
         spec = plot.presentation.curve_overrides.get(key)
         if spec:
-            style = CurveStyle(**spec)
+            style = replace(rendered_curve_style(item), **spec)
             item.setPen(
                 None
                 if style.mode == "scatter"

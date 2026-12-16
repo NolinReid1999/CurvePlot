@@ -1,13 +1,17 @@
-"""Opt-in UI and nonblocking GitHub update checks; never download or install code."""
+"""Asynchronous GitHub Release checks for the standalone app."""
 import json
 import math
 import re
+import sys
 import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from packaging.version import Version, InvalidVersion
-from PySide6 import QtCore, QtGui, QtWidgets, QtNetwork
+from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import isValid
+
+from tailor.dialogs import CurveDialog, message_dialog
 
 from tailor.version import version_label
 
@@ -75,52 +79,68 @@ def parse_release(payload):
     return Release(tag, version, notes, url)
 
 
-class UpdateDialog(QtWidgets.QDialog):
+class UpdateDialog(CurveDialog):
     def __init__(self, checker, release):
-        super().__init__()
+        parent = checker.dialog_owner()
+        super().__init__(parent, "发现新版本", caption="软件更新", minimum_width=480)
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
-        self.setWindowTitle('CurvePlot · 发现新版本')
-        self.resize(560, 420)
+        self.resize(550, 385)
         self.release = release
-        layout = QtWidgets.QVBoxLayout(self)
         form = QtWidgets.QFormLayout()
-        form.addRow('当前版本', QtWidgets.QLabel(version_label()))
-        form.addRow('最新版本', QtWidgets.QLabel(release.tag))
-        layout.addLayout(form)
-        self.notes = QtWidgets.QPlainTextEdit()
+        form.setHorizontalSpacing(18)
+        form.addRow("当前版本", QtWidgets.QLabel(version_label()))
+        form.addRow("最新版本", QtWidgets.QLabel(release.tag))
+        self.body.addLayout(form)
+        self.add_text("更新说明")
+        self.notes = QtWidgets.QPlainTextEdit(release.notes)
         self.notes.setReadOnly(True)
-        self.notes.setPlainText(release.notes)
-        layout.addWidget(self.notes)
-        line = QtWidgets.QHBoxLayout()
-        self.later = QtWidgets.QPushButton('稍后提醒')
-        self.later.setToolTip('7天内不自动重复提示此版本；仍可手动检查更新')
-        self.download = QtWidgets.QPushButton('打开下载页面')
-        line.addWidget(self.later)
-        line.addWidget(self.download)
-        layout.addLayout(line)
-        self.later.clicked.connect(self.reject)
+        self.body.addWidget(self.notes, 1)
+        self.later = self.add_action("稍后提醒", self.reject, default=True)
+        self.later.setToolTip("7天内不自动重复提示此版本；仍可手动检查更新")
+        self.download = self.add_action("打开下载页面", self.open_page, primary=True)
         self.rejected.connect(lambda: checker.postpone(release))
-        def open_page():
-            if QtGui.QDesktopServices.openUrl(QtCore.QUrl(release.url)):
-                self.accept()
-        self.download.clicked.connect(open_page)
+
+    def open_page(self):
+        if QtGui.QDesktopServices.openUrl(QtCore.QUrl(self.release.url)):
+            self.accept()
 
 
 class UpdateChecker(QtCore.QObject):
     """One application-wide manager, same-user device preferences and bounded requests."""
     completed = QtCore.Signal(str)
+    busy_changed = QtCore.Signal(bool)
+    status_changed = QtCore.Signal(str)
+
     def __init__(self, parent=None, *, settings=None, manager=None, clock=None):
         super().__init__(parent)
         self.settings = settings if settings is not None else QtCore.QSettings('PhysicsPlot', 'Updates')
-        self.manager = manager if manager is not None else QtNetwork.QNetworkAccessManager(self)
+        self.manager = manager
         self.clock = clock or time.time
         self.reply = None
         self.dialog = None
         self.message = None
         self.manual = False
+        self.owner = None
         self.timer = QtCore.QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.timeout)
+
+    def bind_button(self, button):
+        button.clicked.connect(lambda: self.check(manual=True, owner=button.window()))
+        self.busy_changed.connect(button.setDisabled)
+        self.status_changed.connect(button.setToolTip)
+        self.status_changed.connect(button.setAccessibleName)
+        if isinstance(button, QtWidgets.QPushButton):
+            self.status_changed.connect(button.setText)
+        if self.reply is not None:
+            button.setDisabled(True)
+            button.setToolTip("检查更新中…")
+            button.setAccessibleName("检查更新中…")
+            if isinstance(button, QtWidgets.QPushButton):
+                button.setText("检查更新中…")
+
+    def dialog_owner(self):
+        return self.owner if self.owner is not None and isValid(self.owner) else QtWidgets.QApplication.activeWindow()
 
     def number_setting(self, key):
         try:
@@ -129,15 +149,20 @@ class UpdateChecker(QtCore.QObject):
         except (ValueError, TypeError, OverflowError):
             return 0
 
-    def check(self, manual=False):
+    def check(self, manual=False, owner=None):
+        from PySide6 import QtNetwork
+
         if self.reply is not None:
+            if manual and owner is not None:
+                self.owner = owner
             self.manual = self.manual or manual
             return False
         now = self.clock()
         last = self.number_setting('last_attempt')
-        if not manual and last and now - last < INTERVAL:
+        if not manual and last and 0 <= now - last < INTERVAL:
             return False
         self.manual = manual
+        self.owner = owner
         self.settings.setValue('last_attempt', now)
         self.settings.sync()
         self.buffer = bytearray()
@@ -150,6 +175,10 @@ class UpdateChecker(QtCore.QObject):
         request.setAttribute(QtNetwork.QNetworkRequest.RedirectPolicyAttribute,
                              QtNetwork.QNetworkRequest.SameOriginRedirectPolicy)
         try:
+            if self.manager is None:
+                if sys.platform == "win32" and "schannel" in QtNetwork.QSslSocket.availableBackends():
+                    QtNetwork.QSslSocket.setActiveBackend("schannel")
+                self.manager = QtNetwork.QNetworkAccessManager(self)
             self.reply = self.manager.get(request)
             self.reply.setReadBufferSize(MAX_RESPONSE + 1)
             self.reply.readyRead.connect(self.read)
@@ -159,6 +188,8 @@ class UpdateChecker(QtCore.QObject):
             self.reply = None
             self.error('无法启动更新检查，请检查网络设置。')
             return False
+        self.status_changed.emit("检查更新中…")
+        self.busy_changed.emit(True)
         return True
 
     def read(self):
@@ -175,6 +206,8 @@ class UpdateChecker(QtCore.QObject):
             self.reply.abort()
 
     def finish(self):
+        from PySide6 import QtNetwork
+
         reply = self.reply
         if reply is None:
             return
@@ -185,6 +218,8 @@ class UpdateChecker(QtCore.QObject):
             self.failure = '更新数据过大，已停止检查。'
         data = bytes(self.buffer)
         self.buffer.clear()
+        self.status_changed.emit("检查更新")
+        self.busy_changed.emit(False)
         try:
             code = reply.attribute(QtNetwork.QNetworkRequest.HttpStatusCodeAttribute)
             if self.failure:
@@ -213,7 +248,7 @@ class UpdateChecker(QtCore.QObject):
             reply.deleteLater()
 
     def show_release(self, release):
-        if self.dialog is not None:
+        if self.dialog is not None and isValid(self.dialog):
             if self.dialog.release.version == release.version:
                 self.dialog.raise_()
                 return
@@ -221,6 +256,7 @@ class UpdateChecker(QtCore.QObject):
         dialog = UpdateDialog(self, release)
         self.dialog = dialog
         dialog.finished.connect(lambda *_: self.clear_dialog(dialog))
+        dialog.destroyed.connect(lambda *_: self.clear_dialog(dialog))
         dialog.show()
 
     def clear_dialog(self, dialog):
@@ -248,16 +284,19 @@ class UpdateChecker(QtCore.QObject):
         self.info(text, 'error')
 
     def show_message(self, text):
-        if self.message is not None:
+        if self.message is not None and isValid(self.message):
             self.message.close()
-        message = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Information,
-                                        'CurvePlot · 检查更新', text, QtWidgets.QMessageBox.Ok)
+        message = message_dialog(
+            self.dialog_owner(), "检查更新", text, caption="GitHub"
+        )
+        message.add_action("确定", message.accept, primary=True, default=True)
         self.message = message
         message.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         def clear(*_):
             if self.message is message:
                 self.message = None
         message.finished.connect(clear)
+        message.destroyed.connect(clear)
         message.open()
 
 
@@ -267,7 +306,3 @@ def for_application():
     if checker is None:
         checker = app._curve_update_checker = UpdateChecker(app)
     return checker
-
-
-def check_now(*_):
-    for_application().check(manual=True)

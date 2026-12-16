@@ -8,6 +8,7 @@ from tailor.compact_controls import CheckButton
 
 import enum
 import functools
+from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -81,6 +82,7 @@ class PlotTab(QtWidgets.QWidget):
         defer_inspector: bool | None = None,
         initial_style=None,
         hidden_source=False,
+        defer_source_controls=False,
         inset_parent=None,
     ) -> None:
         """Initialize the widget.
@@ -96,25 +98,19 @@ class PlotTab(QtWidgets.QWidget):
             self.hide()
         if inset_parent is not None:
             self._inset_parent = inset_parent
-        self.ui = Ui_PlotTab()
-        self.ui.setupUi(self)
-        if getattr(main_window, '_creating_advanced', False):
-            self.ui.plot_widget.hide()
-        from tailor.appearance import initialize_canvas
-        initialize_canvas(self.ui.plot_widget)
-        self.ui.show_initial_fit.setChecked(False)
-
         self.name = name
         self.id = id
         self.main_window = main_window
         self._defer_inspector = defer_inspector
         self._hidden_curve_source = hidden_source
+        self._defer_source_controls = defer_source_controls
         self.model = PlotModel(
             data_sheet.model.data_model, x_col, y_col, x_err_col, y_err_col
         )
         self.data_sheet = data_sheet
         self._params = {}
         self._fit_job = None
+        self._parameter_preview_rearmed = False
         self.fit_records = []
         self.active_fit_id = None
 
@@ -126,18 +122,6 @@ class PlotTab(QtWidgets.QWidget):
         if isinstance(mode, str):
             from dataclasses import replace
             self.curve_style = replace(self.curve_style, mode=mode)
-        from tailor.graph_presentation import GraphPresentation
-
-        self.presentation = GraphPresentation(self)
-        from tailor.graph_defaults import derived_width
-        derived_width(self)
-        self.create_plot()
-        self.finish_ui()
-        self.set_fit_domain_from_data()
-        # Populate the initial widgets before wiring edits. Initial spin-box
-        # values and combo insertion are not user edits and must not repeatedly
-        # redraw or scan the full source while this document is constructed.
-        self.connect_ui_events()
         self._source_model = None
         self._source_connections = []
         self._source_timer = QtCore.QTimer(self)
@@ -145,13 +129,96 @@ class PlotTab(QtWidgets.QWidget):
         self._source_timer.setInterval(80)
         self._source_timer.timeout.connect(self.refresh_from_source)
         self.bind_source_events()
+        import sys
+        self._native_source_pending = (sys.platform == 'win32' and hidden_source
+            and defer_inspector is True
+            and not getattr(main_window, '_defer_project_restore', False))
+        if self._native_source_pending:
+            from tailor.graph_presentation import GraphPresentation
+            from tailor.graph_defaults import derived_width
+            self.presentation = GraphPresentation(self, defer_native=True)
+            derived_width(self)
+            self.set_fit_domain_from_data()
+            self._lazy_fit_pending = True
+            self._inspector_initializing = False
+            self._inspector_steps = None
+            self._source_changed = False
+        else:
+            self._setup_native_ui()
+
+    def _setup_native_ui(self, *, materializing=False):
+        self.ui = Ui_PlotTab()
+        self.ui.setupUi(self)
+        if getattr(self.main_window, '_creating_advanced', False):
+            self.ui.plot_widget.hide()
+        from tailor.appearance import initialize_canvas
+        initialize_canvas(self.ui.plot_widget)
+        self.ui.show_initial_fit.setChecked(False)
+        from tailor.graph_presentation import GraphPresentation
+        self.presentation = GraphPresentation(self)
+        from tailor.graph_defaults import derived_width
+        derived_width(self)
+        self.create_plot()
+        self.finish_ui()
+        if not materializing:
+            self.set_fit_domain_from_data()
+        # Initialize values before connecting widget edits, preserving the
+        # existing PlotModel and scientific executor when a source first opens.
+        self.connect_ui_events()
+        if self._defer_source_controls:
+            self._inspector_initializing = True
+            self.start_inspector(self.source_inspector_stages())
+        else:
+            self.setup_curve_controls()
+            self.setup_fit_presets()
+
+    def source_inspector_stages(self):
         self.setup_curve_controls()
-        self.setup_fit_presets()
+        self.property_tabs.setEnabled(False)
+        yield
+        from tailor.fit_preset_controls import FitPresetControls
+        from tailor.panel_layout import organize_single
+
+        self.preset_controls = FitPresetControls(self)
+        yield
+        yield from organize_single(self, deferred=True)
+
+    def ensure_native_source(self, *, deferred=False):
+        if not self.__dict__.get('_native_source_pending', False):
+            return
+        state = self.presentation.to_dict()
+        self._native_source_pending = False
+        self._lazy_fit_pending = False
+        self._building_lazy_fit = True
+        previous_deferred, self._defer_inspector = self._defer_inspector, deferred
+        try:
+            self._setup_native_ui(materializing=True)
+            self.presentation.load(state)
+            self.refresh_ui()
+            if not deferred:self.inspector_ready.emit()
+        finally:
+            self._defer_inspector = previous_deferred
+            self._building_lazy_fit = False
 
     def setup_curve_controls(self):
         build_panel(self)
 
     def setup_fit_presets(self):
+        if (getattr(self, '_minimal_source_shell', False)
+                and self._defer_inspector is True
+                and not getattr(self.main_window, '_defer_project_restore', False)
+                and not getattr(self, '_building_lazy_fit', False)):
+            self._lazy_fit_pending = True
+            self._inspector_initializing = False
+            self._inspector_steps = None
+            from tailor.annotations import AnnotationManager
+            from tailor.curve_selection import CurveSelection
+            from tailor.text_style_controls import TextSelectionFrame
+            self.annotations = AnnotationManager(self)
+            if not hasattr(self, 'text_selection'):
+                self.text_selection = TextSelectionFrame(self)
+            self.curve_selection = CurveSelection(self)
+            return
         from tailor.fit_preset_controls import FitPresetControls
 
         self.preset_controls = FitPresetControls(self)
@@ -166,32 +233,84 @@ class PlotTab(QtWidgets.QWidget):
             return
         self.start_inspector(organize_single(self, deferred=True))
 
+    def __getattr__(self, name):
+        if (self.__dict__.get('_native_source_pending', False) and name in
+                {'ui', 'property_tabs', 'preset_controls', 'annotations', 'plot',
+                 'fit_plot', 'initial_param_plot', 'error_items', 'error_bars',
+                 '_source_style_parking', 'text_selection', 'curve_selection'}):
+            self.ensure_native_source()
+            if name in self.__dict__:
+                return self.__dict__[name]
+            raise AttributeError(name)
+        if name == 'preset_controls' and self.__dict__.get('_lazy_fit_pending', False):
+            self.ensure_source_inspector()
+            if name in self.__dict__:
+                return self.__dict__[name]
+            raise AttributeError(name)
+        raise AttributeError(name)
+
+    def ensure_source_inspector(self):
+        if self.__dict__.get('_native_source_pending', False):
+            self.ensure_native_source()
+            return
+        if not self.__dict__.get('_lazy_fit_pending', False):
+            return
+        self._lazy_fit_pending = False
+        self._building_lazy_fit = True
+        deferred = self._defer_inspector
+        self._defer_inspector = False
+        try:
+            self.setup_fit_presets()
+            self.refresh_ui()
+            self.inspector_ready.emit()
+        finally:
+            self._defer_inspector = deferred
+            self._building_lazy_fit = False
+
     def start_inspector(self, stages):
-        self.property_tabs.setEnabled(False)
+        tabs = getattr(self, 'property_tabs', None)
+        self._inspector_paint_held = tabs is not None and not getattr(self.main_window, '_defer_project_restore', False)
+        if tabs is not None:
+            tabs.setEnabled(False)
+            if self._inspector_paint_held:
+                tabs.setUpdatesEnabled(False)
         self._inspector_steps = stages
         self._inspector_timer = QtCore.QTimer(self)
         self._inspector_timer.setSingleShot(True)
         self._inspector_timer.setTimerType(QtCore.Qt.PreciseTimer)
         self._inspector_timer.timeout.connect(self._advance_inspector)
-        self._inspector_timer.start(16)
+        import sys
+        self._inspector_delay = 1 if sys.platform == 'win32' else 16
+        self._inspector_timer.start(self._inspector_delay)
 
     def _advance_inspector(self):
         if getattr(self, "_graph_disposed", False):
             self._inspector_initializing = False
             self._inspector_steps = None
             return
+        if not PlotTab.inspector_source_available(self):
+            return
         try:
             # A blocker must not survive an event-loop turn: the user may close
             # the document before the next stage and Qt may destroy its tabs.
-            with QtCore.QSignalBlocker(self.property_tabs):
+            tabs = getattr(self, "property_tabs", None)
+            with QtCore.QSignalBlocker(tabs) if tabs is not None else nullcontext():
                 next(self._inspector_steps)
         except StopIteration:
             self._inspector_initializing = False
             self._inspector_steps = None
             self.property_tabs.setEnabled(True)
-            self.refresh_ui()
+            if not getattr(self, '_project_restore_pending', False):
+                if self.presentation.multi:
+                    self.refresh_ui(activation=True)
+                else:
+                    self.refresh_ui()
             from tailor.appearance import manager
-            manager().show_document(self)
+            if not getattr(self, '_hidden_curve_source', False):
+                manager().show_document(self)
+            if getattr(self, '_inspector_paint_held', False):
+                self.property_tabs.setUpdatesEnabled(True)
+                self._inspector_paint_held = False
             self.inspector_ready.emit()
             return
         except Exception as error:
@@ -200,9 +319,20 @@ class PlotTab(QtWidgets.QWidget):
             self._inspector_initializing = False
             self._inspector_error = str(error)
             self._inspector_steps = None
+            if getattr(self, '_inspector_paint_held', False):
+                self.property_tabs.setUpdatesEnabled(True)
+                self._inspector_paint_held = False
             self.main_window.statusBar().showMessage("图形设置初始化失败：" + str(error))
             return
-        self._inspector_timer.start(16)
+        self._inspector_timer.start(self._inspector_delay)
+
+    def inspector_source_available(self):
+        if not getattr(self, "_defer_source_controls", False):
+            return True
+        keys = self.data_sheet.model.columnLabels()
+        from tailor.data_model import ROW_NUMBER_COLUMN
+
+        return (self.model.x_col == ROW_NUMBER_COLUMN or self.model.x_col in keys) and self.model.y_col in keys
 
     def apply_curve_style(self, style, dirty=True):
         apply_style(self, style, dirty=dirty)
@@ -233,12 +363,22 @@ class PlotTab(QtWidgets.QWidget):
         self._source_connections.append((signal, callback))
 
     def data_source_changed(self, *args):
-        self._source_changed = True
+        if self.data_sheet.model.replaying_appended_columns:
+            return
         if len(args) >= 2 and all(isinstance(index, QtCore.QModelIndex) for index in args[:2]):
             first, last = args[:2]
             labels = list(self.data_sheet.model.columnLabels())
-            used = {self.model.x_col, self.model.y_col, self.model.x_err_col, self.model.y_err_col}
+            model = self.model
+            used = {model.x_col, model.y_col, model.x_err_col, model.y_err_col,
+                    model.fit_options.get("weight_column")}
             affected = set(labels[max(0, first.column()):last.column()+1])
+            historical = set()
+            for record in self.fit_records:
+                config = record["settings"]
+                historical.update(config["columns"])
+                historical.add(config.get("fit_options", {}).get("weight_column"))
+            if affected and not (used | historical).intersection(affected):
+                return
             if used & affected and not getattr(self, "_publishing_fit", False):
                 # Never expose a fitted result as current during the debounce
                 # interval. Writes to independent result columns do not revoke
@@ -255,9 +395,17 @@ class PlotTab(QtWidgets.QWidget):
                         self.model.best_fit = None
                     if not valid:
                         self.fit_plot.setData([], [])
+        self._fit_source_revision = getattr(self, "_fit_source_revision", 0) + 1
+        self._source_changed = True
         self.queue_source_refresh(True)
 
-    def header_source_changed(self, *args):
+    def header_source_changed(self, orientation, first, last):
+        if orientation != QtCore.Qt.Horizontal:
+            return
+        keys = list(self.data_sheet.model.columnLabels())[max(0, first):last + 1]
+        model = self.model
+        if not {model.x_col, model.y_col, model.x_err_col, model.y_err_col}.intersection(keys):
+            return
         self.refresh_labels()
 
     def refresh_labels(self):
@@ -269,6 +417,9 @@ class PlotTab(QtWidgets.QWidget):
         if self.model.y_col not in self.data_sheet.model.columnLabels():
             return
         if getattr(self,"_hidden_curve_source",False):
+            if self.__dict__.get('_native_source_pending', False):
+                self.labels_refreshed.emit()
+                return
             self.update_model_widget()
             self.refresh_legend()
             self.labels_refreshed.emit()
@@ -309,6 +460,10 @@ class PlotTab(QtWidgets.QWidget):
         from tailor.fit_results import refresh_records
 
         refresh_records(self, check_data=True)
+        if self.__dict__.get('_native_source_pending', False):
+            self._source_changed = False
+            self.data_refreshed.emit()
+            return
         try:
             self.refresh_ui()
         except (KeyError, ValueError, IndexError, TypeError) as exc:
@@ -394,8 +549,9 @@ class PlotTab(QtWidgets.QWidget):
         self.error_items = ErrorItems(self.ui.plot_widget.getViewBox())
         self.error_bars = self.error_items.y
         self.initial_param_plot = self.ui.plot_widget.plot(
-            symbol=None, pen=pg.mkPen(color="#DDF", width=4)
+            symbol=None, pen=pg.mkPen(color="#347bad", width=2, style=QtCore.Qt.DashLine),
         )
+        self.initial_param_plot.setZValue(12)
         self.fit_plot = self.ui.plot_widget.plot(
             symbol=None, pen=pg.mkPen(color="#00F", width=4)
         )
@@ -418,6 +574,9 @@ class PlotTab(QtWidgets.QWidget):
         multiple times. Since this only happens on tab switches, we don't
         optimize that away to keep the code simple.
         """
+        from tailor.fit_workflow import restore_standalone_page
+
+        restore_standalone_page(self)
         self.update_model_widget()
         self.update_axis_settings_from_model()
         if getattr(self,"_source_changed",True):
@@ -427,13 +586,29 @@ class PlotTab(QtWidgets.QWidget):
         self.update_fit_domain_from_model()
         self.update_model_curves()
         self.update_info_box()
-        if hasattr(self, "preset_controls"):
+        if 'preset_controls' in self.__dict__:
             self.preset_controls.sync_model()
 
     def set_fit_domain_from_data(self):
         """Set fit domain using x limits from data."""
-        xmin, xmax, _, _ = self.model.get_limits_from_data(padding=0)
+        xmin, xmax = self.fit_data_x_limits()
         self.model.set_fit_domain(xmin=xmin, xmax=xmax)
+
+    def fit_data_x_limits(self):
+        model = self.model
+        key = (getattr(self, "_fit_source_revision", 0), model.data_model,
+               model.x_col, model.y_col, model.x_err_col, model.y_err_col,
+               tuple(sorted(model._axis_modes.items())))
+        old_key, limits = getattr(self, "_fit_x_extent", (None, None))
+        if key != old_key:
+            x, _, error, _ = model.get_data()
+            if x.size:
+                limits = (float((x - error).min()), float((x + error).max())) if model.x_err_col else (
+                    float(x.min()), float(x.max()))
+            else:
+                limits = (-1., 1.)
+            self._fit_x_extent = key, limits
+        return limits
 
     def change_data_source(
         self,
@@ -572,9 +747,9 @@ class PlotTab(QtWidgets.QWidget):
         from tailor.plot_types import geometry
 
         px, py = geometry(x, y, "line" if getattr(self, "_advanced_bar", False) else self.curve_style.mode)
-        self.plot.setDownsampling(
-            auto=getattr(self, "_advanced_bar", False) or self.curve_style.mode not in {"bar", "stem", "step"}, method="peak"
-        )
+        from tailor.marker_display import configure_line_display
+        configure_line_display(self.plot,px,
+            auto=getattr(self, "_advanced_bar", False) or self.curve_style.mode not in {"bar", "stem", "step"})
         if self.plot.xData is None:
             # Establish the physical view before the first dataset. Otherwise
             # the initial 0..1 view prevents PG's display downsampling and the
@@ -673,7 +848,9 @@ class PlotTab(QtWidgets.QWidget):
         self._last_source_caption=remark(self.data_sheet.model,self.model.y_col)
         if self.curve_style.visible:
             legend.addItem(self.plot, label)
-        if self.model.best_fit is not None and self.fit_plot.isVisible():
+        if getattr(self,'_variant_fit_result',None) is not None and self.fit_plot.isVisible():
+            legend.addItem(self.fit_plot,label+' · 拟合预览')
+        elif self.model.best_fit is not None and self.fit_plot.isVisible():
             active = next(
                 (r for r in self.fit_records if r["id"] == self.active_fit_id), None
             )
@@ -711,6 +888,8 @@ class PlotTab(QtWidgets.QWidget):
 
         apply_text_styles(self)
         self.presentation.apply_legend()
+        if hasattr(self, "preferences"):
+            self.preferences.refresh_targets()
         if hasattr(self, 'curve_selection'):
             self.curve_selection.refresh()
 
@@ -801,9 +980,9 @@ class PlotTab(QtWidgets.QWidget):
             )
             self.main_window.mark_project_dirty()
 
-    def update_limits(self):
+    def update_limits(self, limits=None):
         """Update the axis limits of the plot."""
-        self.presentation.set_single_limits()
+        self.presentation.set_single_limits(limits)
 
     def get_adjusted_limits(self):
         return self.presentation.single_limits()
@@ -819,7 +998,7 @@ class PlotTab(QtWidgets.QWidget):
         if is_updated:
             self.main_window.mark_project_dirty()
         self.update_info_box()
-        if hasattr(self, "preset_controls"):
+        if 'preset_controls' in self.__dict__:
             self.preset_controls.sync_model()
 
     def update_expression_border(self) -> None:
@@ -843,6 +1022,18 @@ class PlotTab(QtWidgets.QWidget):
         current_params = set(self.model.get_parameter_names())
         self.add_params_to_ui(current_params - old_params)
         self.remove_params_from_ui(old_params - current_params)
+        from tailor.fit_results import parameter_label
+        from tailor.fit_parameter_layout import caption,label_width
+        for name,row in self._params.items():
+            label=row.layout().itemAtPosition(0,0).widget()
+            full=parameter_label(name,self.model.fit_preset_key)
+            label.setFixedWidth(label_width(label));label.setText(caption(full,label));label.setToolTip(full+'\n'+name)
+            row._parameter_full_label=full
+            row.findChild(QtWidgets.QWidget,'is_fixed').setEnabled(not (self.model.fit_preset_key or '').startswith('smoothing_spline_'))
+            row._sync_fixed_indicator()
+
+        if hasattr(self, "preset_controls"):
+            self.preset_controls.apply_linear_editor()
 
     def add_params_to_ui(self, params):
         """Add parameters to user interface.
@@ -859,10 +1050,16 @@ class PlotTab(QtWidgets.QWidget):
             # create widgets
             from tailor.fit_results import parameter_label
 
-            label = QtWidgets.QLabel(parameter_label(param, self.model.fit_preset_key))
-            label.setToolTip(param)
-            label.setFixedWidth(78)
-            value_box = pg.SpinBox(
+            full_label=parameter_label(param, self.model.fit_preset_key)
+            label = QtWidgets.QLabel(full_label)
+            label.setToolTip(full_label+'\n'+param)
+            from tailor.fit_parameter_layout import label_width,caption
+            label.setFixedWidth(label_width(label))
+            label.setText(caption(full_label,label))
+            label.setWordWrap(False)
+            label.setAlignment(QtCore.Qt.AlignLeft|QtCore.Qt.AlignVCenter)
+            from tailor.fit_parameter_layout import ParameterInput
+            value_box = ParameterInput(
                 value=1.0,
                 dec=True,
                 step=0.1,
@@ -884,11 +1081,19 @@ class PlotTab(QtWidgets.QWidget):
             is_fixed_checkbox._parameter = param
             is_fixed_checkbox.setToolTip("固定 " + param)
             is_fixed_checkbox.setFixedWidth(22)
+            if (self.model.fit_preset_key or '').startswith('smoothing_spline_'):
+                is_fixed_checkbox.setEnabled(False)
+                is_fixed_checkbox.setToolTip('平滑强度是控制量，不参与参数优化。')
 
             from tailor.parameter_history import ParameterHistory
             parameter_history = ParameterHistory(self,param,(value_box,min_box,max_box),is_fixed_checkbox)
             # connect signals to changes in parameter values or bounds
             value_box.sigValueChanging.connect(self.update_parameter_value)
+            def apply_input(widget, value, history=parameter_history):
+                history.begin()
+                self.apply_parameter_input(widget, value)
+                history.finish()
+            value_box.applied.connect(apply_input)
             min_box.sigValueChanging.connect(self.update_parameter_min_bound)
             max_box.sigValueChanging.connect(self.update_parameter_max_bound)
             is_fixed_checkbox.stateChanged.connect(
@@ -897,26 +1102,18 @@ class PlotTab(QtWidgets.QWidget):
 
             is_fixed_checkbox.stateChanged.connect(parameter_history.finish)
             # build parameter layout
-            layout = QtWidgets.QHBoxLayout()
-            layout.addWidget(label)
-            layout.addWidget(value_box)
-            layout.addWidget(min_box)
-            layout.addWidget(max_box)
-            layout.addWidget(is_fixed_checkbox)
-            layout.setSpacing(3)
-            value_box.setMinimumWidth(48)
-            value_box.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
-            min_box.setMinimumWidth(40)
-            min_box.setMaximumWidth(68)
-            min_box.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
-            max_box.setMinimumWidth(40)
-            max_box.setMaximumWidth(68)
-            max_box.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
-            layout.setContentsMargins(0, 0, 0, 0)
-
-            # put layout into widget
             layout_widget = QtWidgets.QWidget()
-            layout_widget.setLayout(layout)
+            from tailor.fit_parameter_layout import columns
+            layout=columns(layout_widget)
+            layout.addWidget(label,0,0)
+            for column,field in enumerate((value_box,min_box,max_box),1):
+                field.setMinimumWidth(40)
+                field.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Fixed)
+                layout.addWidget(field,0,column)
+            from tailor.fit_parameter_layout import prepare_fixed_state, set_bounds_visible
+            prepare_fixed_state(layout_widget, is_fixed_checkbox, value_box, full_label)
+            set_bounds_visible(layout_widget, hasattr(self, "fit_bounds_button")
+                               and self.fit_bounds_button.isChecked())
             parameter_history.setParent(layout_widget)
 
             # store parameter layout
@@ -942,12 +1139,43 @@ class PlotTab(QtWidgets.QWidget):
         for param in params:
             layout_widget = self._params.pop(param)
             self.ui.param_layout.removeWidget(layout_widget)
+            # Removed rows must disappear before deferred Qt deletion. Nested
+            # event loops can otherwise paint the previous model's editors.
+            layout_widget.hide()
             layout_widget.deleteLater()
 
     def update_parameter_value(self, widget, value):
         self.model.set_parameter_value(widget._parameter, value)
+        if (self.model.fit_preset_key in {"sine", "damped_sine"}
+                and widget._parameter in {"amplitude", "offset"}
+                and not self.ui.show_initial_fit.isChecked()):
+            with QtCore.QSignalBlocker(self.ui.show_initial_fit):
+                self.ui.show_initial_fit.setChecked(True)
         self.update_model_curves()
         self.main_window.mark_project_dirty()
+
+    def apply_parameter_input(self, widget, value):
+        name = widget._parameter
+        parameter = self.model._parameters[name]
+        if value is None:
+            value = self.preset_controls.automatic_parameter_value(name)
+            parameter.manual = False
+            parameter.vary = not (
+                name == "origin" or (self.model.fit_preset_key or "").startswith("smoothing_spline_")
+            )
+        else:
+            parameter.manual = not (self.model.fit_preset_key or "").startswith("smoothing_spline_")
+        with QtCore.QSignalBlocker(widget):
+            widget.setValue(value)
+        self.update_parameter_value(widget, value)
+        self.update_params_ui_values_from_model()
+
+    def set_parameter_bounds_visible(self, visible):
+        from tailor.fit_parameter_layout import set_bounds_visible
+
+        set_bounds_visible(self.fit_parameter_header, visible)
+        for row in self._params.values():
+            set_bounds_visible(row, visible)
 
     def update_parameter_min_bound(self, widget, value):
         self.model.set_parameter_min_value(widget._parameter, value)
@@ -961,6 +1189,8 @@ class PlotTab(QtWidgets.QWidget):
 
     def update_parameter_fixed_state(self, widget, fixed_state):
         vary_state = not fixed_state
+        if vary_state:
+            self.model._parameters[widget._parameter].manual = False
         self.model.set_parameter_vary_state(widget._parameter, vary_state)
         self.update_model_curves()
         self.main_window.mark_project_dirty()
@@ -980,14 +1210,32 @@ class PlotTab(QtWidgets.QWidget):
             widget = self._params[parameter.name]
             for w in widget.findChildren(QtWidgets.QWidget):
                 w.blockSignals(True)
-            widget.findChild(QtWidgets.QWidget, "min").setValue(parameter.min)
-            widget.findChild(QtWidgets.QWidget, "value").setValue(parameter.value)
-            widget.findChild(QtWidgets.QWidget, "max").setValue(parameter.max)
+            for field_name, value in (("min", parameter.min), ("value", parameter.value),
+                                      ("max", parameter.max)):
+                field = widget.findChild(QtWidgets.QAbstractSpinBox, field_name)
+                editor = field.lineEdit()
+                if editor.isModified() and (field.hasFocus() or editor.hasFocus()):
+                    continue
+                field.setValue(value)
             widget.findChild(QtWidgets.QWidget, "is_fixed").setChecked(
-                not parameter.vary
+                not parameter.vary or parameter.manual
             )
             for w in widget.findChildren(QtWidgets.QWidget):
                 w.blockSignals(False)
+            if hasattr(widget,'_sync_fixed_indicator'):widget._sync_fixed_indicator()
+
+    def commit_parameter_edits(self):
+        from tailor.fit_parameter_layout import commit_number
+
+        for row in self._params.values():
+            for field in row.findChildren(QtWidgets.QAbstractSpinBox):
+                if field.isEnabled() and not commit_number(field):
+                    field.setFocus()
+                    self.main_window.statusBar().showMessage(
+                        f"请输入有效的数值（{row._parameter_full_label}）。", 5000
+                    )
+                    return False
+        return True
 
     def set_use_fit_domain(self, state):
         """Enable or disable use of fit domain.
@@ -1083,11 +1331,16 @@ class PlotTab(QtWidgets.QWidget):
         self.ui.fit_end_box.blockSignals(False)
         self.ui.use_fit_domain.blockSignals(False)
         self.fit_domain_area.blockSignals(False)
+        sync_mode = getattr(self, "sync_fit_range_mode", None)
+        if sync_mode is not None:
+            sync_mode()
 
     def update_model_curves(self):
         """Update initial and best fit curves."""
         from tailor.fit_results import refresh_records
 
+        control=self.__dict__.get('preset_controls')
+        if control is not None:control.live_fit.invalidate_if_changed()
         refresh_records(self)
         self.plot_initial_model()
         self.plot_best_fit()
@@ -1115,25 +1368,50 @@ class PlotTab(QtWidgets.QWidget):
         self.plot_initial_model()
         self.main_window.mark_project_dirty()
 
+    def parameter_preview_active(self):
+        if not self.ui.show_initial_fit.isChecked():
+            return False
+        if self._parameter_preview_rearmed:
+            return True
+        record = next((record for record in self.fit_records if record["id"] == self.active_fit_id), None)
+        if record is None or record.get("stale"):
+            return True
+        from tailor.fit_results import settings
+
+        return settings(self.model) != record["settings"]
+
     def plot_initial_model(self):
         """Plot model with initial parameters.
 
         Plots the model with the initial parameters as given in the user
         interface.
         """
-        if self.ui.show_initial_fit.isChecked():
+        def draw(x, y):
+            self.initial_param_plot.setData(x, y, connect="finite")
+            self.initial_param_plot.setLogMode(
+                self.presentation.axes["x"]["log"], self.presentation.axes["y"]["log"]
+            )
+            host = getattr(self, "_fit_host", None)
+            if host is not None and not getattr(host, "_graph_disposed", False):
+                host.sync_parameter_preview(self)
+
+        if self.parameter_preview_active():
+            from tailor.fit_initial import LARGE_FIT_ROWS
+            control = getattr(self, "preset_controls", None)
+            background_spline = (control is not None and
+                (self.model.fit_preset_key or "").startswith("smoothing_spline_") and
+                self.data_sheet.model.rowCount() >= LARGE_FIT_ROWS)
+            preview = control.live_fit.spline_result() if background_spline else None
+            if background_spline and preview is None:
+                draw([], [])
+                return
             x_min, x_max = self.get_fit_curve_x_limits()
             x = np.linspace(x_min, x_max, NUM_POINTS)
-            y = self.model.evaluate_model(x)
+            y = preview.eval(**{self.model.x_col: x}) if preview is not None else self.model.evaluate_model(x)
             if y is not None:
-                self.initial_param_plot.setData(x, y)
-                self.initial_param_plot.setLogMode(
-                    self.presentation.axes["x"]["log"],
-                    self.presentation.axes["y"]["log"],
-                )
+                draw(x, y)
                 return
-        # in all other cases: reset data
-        self.initial_param_plot.setData([], [])
+        draw([], [])
 
     def perform_fit(self):
         owner = self.main_window
@@ -1146,19 +1424,36 @@ class PlotTab(QtWidgets.QWidget):
         if hasattr(owner, "data_operation_busy") and owner.data_operation_busy():
             owner.statusBar().showMessage("请等待当前后台操作结束或取消。")
             return
+        if not self.commit_parameter_edits():
+            return
+        initial = self.preset_controls.initial
+        if getattr(self, "fit_current_data", None) is not None and self.fit_current_data.isChecked():
+            previous = self.model.get_fit_domain()
+            pending, edit_state = initial.request, initial.edit_state
+            if not self.use_current_fit_range():
+                return
+            if pending is not None and self.model.get_fit_domain() != previous:
+                initial.queue(pending[2], preview=pending[3])
+                if edit_state is not None:
+                    initial.remember_model_edit(edit_state)
+        if initial.defer_fit(self.perform_fit):
+            return
         try:
-            snapshot = self.model.fit_snapshot()
+            self.preset_controls.prepare_manual_model()
+            frame = self.model.get_fit_frame()
+            snapshot = self.model.fit_snapshot(frame)
         except Exception as error:  # noqa: BLE001 - keep live data on snapshot failure
             owner.statusBar().showMessage(f"无法开始拟合：{error}")
             return
         from tailor.fit_results import fit_token
         from tailor.fit_worker import FitJob
 
-        self._fit_token = fit_token(self.model)
+        self.preset_controls.live_fit.clear()
+        self._fit_token = fit_token(self.model, frame)
         owner._fit_busy = True
         self._fit_button_text = self.ui.fit_button.text()
         self.ui.fit_button.setText("取消拟合")
-        self._fit_job = FitJob(snapshot, owner)
+        self._fit_job = FitJob(snapshot, owner, replace_id=self.fit_actions.modify_id)
         self._fit_job.progress.connect(self._fit_progress)
         self._fit_job.finished.connect(self._fit_finished)
         owner.statusBar().showMessage(
@@ -1191,7 +1486,8 @@ class PlotTab(QtWidgets.QWidget):
                 from tailor.fit_results import publish_result
 
                 try:
-                    publish_result(self, job.result)
+                    publish_result(self, job.result, replace_id=job.replace_id,
+                                   prepared=job.prepared, digest=self._fit_token[0])
                 except (ValueError, KeyError, IndexError) as error:
                     message = f"拟合结果未写入：{error}"
                 else:
@@ -1228,7 +1524,8 @@ class PlotTab(QtWidgets.QWidget):
         Plots the model with the best fit parameters if they are previously
         determined by performing a fit.
         """
-        if self.model.best_fit is None and not self.fit_records:
+        preview=getattr(self,'_variant_fit_result',None)
+        if self.model.best_fit is None and not self.fit_records and preview is None:
             self.fit_plot.setData([], [])
             for component in getattr(self,"_component_curves",[]):
                 self.ui.plot_widget.removeItem(component)
@@ -1240,11 +1537,14 @@ class PlotTab(QtWidgets.QWidget):
             return
         from tailor.series_colors import fit_colour
         x_min, x_max = self.get_fit_curve_x_limits()
-        x = np.linspace(x_min, x_max, NUM_POINTS)
-        y = self.model.evaluate_best_fit(x)
+        from tailor.fit_presets import fit_curve_grid
+
+        x = fit_curve_grid(x_min, x_max, preview if preview is not None else self.model.best_fit,
+                           options=self.model.fit_options)
+        y = preview.eval(**{self.model.x_col:x}) if preview is not None else self.model.evaluate_best_fit(x)
         if y is not None:
             self.fit_plot.setData(x, y)
-            self.fit_plot.setPen(color=fit_colour(self,self), width=derived_width(self))
+            self.fit_plot.setPen(color=fit_colour(self,self),width=derived_width(self),style=QtCore.Qt.DashLine if preview is not None else QtCore.Qt.SolidLine)
         else:
             record = next(
                 (r for r in self.fit_records if r["id"] == self.active_fit_id), None
@@ -1276,7 +1576,8 @@ class PlotTab(QtWidgets.QWidget):
                 color = fit_colour(self,self,self.active_fit_id,i+1)
                 curve = self.ui.plot_widget.plot(
                     x,
-                    component.eval(params=params, x=x) + values.get("offset", 0),
+                    component.eval(params=params, x=x) + values.get("offset", 0)
+                    + values.get("baseline_slope", 0) * x,
                     pen=pg.mkPen(color, width=derived_width(self), style=QtCore.Qt.DashLine),
                 )
                 curve.setZValue(11)
@@ -1297,7 +1598,7 @@ class PlotTab(QtWidgets.QWidget):
         """
         option = self.get_draw_curve_option()
         if option == DrawCurve.ON_DATA:
-            x_min, x_max, _, _ = self.model.get_limits_from_data(padding=0)
+            x_min, x_max = self.fit_data_x_limits()
         elif option == DrawCurve.ON_DOMAIN:
             x_min, x_max = self.model.get_fit_domain()
         elif option == DrawCurve.ON_AXIS:
@@ -1325,7 +1626,7 @@ class PlotTab(QtWidgets.QWidget):
         """
         option = self.get_draw_curve_option()
         if option == DrawCurve.ON_DATA:
-            x_min, x_max, _, _ = self.model.get_limits_from_data(padding=0)
+            x_min, x_max = self.fit_data_x_limits()
         elif option == DrawCurve.ON_DOMAIN:
             x_min, x_max = self.model.get_fit_domain()
         elif option == DrawCurve.ON_AXIS and (x_min is None or x_max is None):
@@ -1362,6 +1663,8 @@ class PlotTab(QtWidgets.QWidget):
                 ),
             ]
         )
+        if (self.model.fit_preset_key or '').startswith('smoothing_spline_'):
+            msg += '平滑样条仅报告残差统计；smooth 是控制量，不估计物理参数误差或有效自由度。\n'
         return msg
 
     def format_fit_results(self):
@@ -1388,7 +1691,7 @@ class PlotTab(QtWidgets.QWidget):
                 ("自由度", " = ", f"{fit.nfree:<9.4g}"),
             ]
         )
-        if hasattr(self, "preset_controls"):
+        if 'preset_controls' in self.__dict__:
             msg += self.preset_controls.result_summary()
         return msg
 
@@ -1479,7 +1782,7 @@ class PlotTab(QtWidgets.QWidget):
                         label=record["title"] + " · 已过期",
                     )
 
-            if self.ui.show_initial_fit.isChecked():
+            if self.parameter_preview_active():
                 y = self.model.evaluate_model(x)
                 if y is not None:
                     plt.plot(x, y, "b-", alpha=0.2)

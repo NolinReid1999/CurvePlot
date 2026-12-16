@@ -99,6 +99,30 @@ def rename(owner, doc, value):
     return True
 
 
+def record_creation(owner, doc, model):
+    from tailor.spreadsheet_model import Edit
+
+    tabs = owner.ui.tabWidget
+    index = tabs.indexOf(doc)
+    if index < 0:
+        return
+
+    def remove():
+        owner.window_mode.forget(doc)
+        position = tabs.indexOf(doc)
+        if position >= 0:
+            tabs.removeTab(position)
+        doc.hide()
+        owner.refresh_project_tree()
+
+    def restore():
+        tabs.insertTab(min(index, tabs.count()), doc, doc.name)
+        tabs.setCurrentWidget(doc)
+        owner.refresh_project_tree()
+
+    model._record(Edit("新建图形", remove, restore, 4096))
+
+
 def delete(owner, doc):
     if not sources(doc):
         return

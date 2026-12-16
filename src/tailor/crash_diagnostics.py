@@ -1,6 +1,7 @@
 """Local crash stacks for native failures; never records cell or image contents."""
 
 import faulthandler
+import atexit
 import json
 import os
 import sys
@@ -30,7 +31,11 @@ def valid_event(event, handler):
 
 
 def log_folder():
-    return Path(os.environ['CURVE_STARTUP_CHECK']) if os.environ.get('CURVE_STARTUP_CHECK') else Path.home()/'Library/Logs/Curve'
+    if os.environ.get('CURVE_STARTUP_CHECK'):
+        return Path(os.environ['CURVE_STARTUP_CHECK'])
+    if sys.platform == 'win32':
+        return Path(os.environ.get('LOCALAPPDATA', Path.home()/'AppData/Local'))/'Curve/Logs'
+    return Path.home()/'Library/Logs/Curve'
 
 
 def breadcrumb(action, **state):
@@ -41,7 +46,7 @@ def breadcrumb(action, **state):
         path = folder/'navigation.jsonl'
         if path.exists() and path.stat().st_size > 256*1024:
             path.replace(folder/'navigation-previous.jsonl')
-        with path.open('a') as stream:
+        with path.open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(dict(time=datetime.now().isoformat(), pid=os.getpid(), action=action, **state))+'\n')
     except OSError:
         pass
@@ -55,9 +60,13 @@ def install():
         path=folder/'faults.log'
         if path.exists() and path.stat().st_size > 2*1024*1024:
             path.replace(folder/'faults-previous.log')
-        _log=path.open('a',buffering=1)
+        _log=path.open('a',buffering=1,encoding='utf-8')
         _log.write(f'\nStartup {datetime.now().isoformat()} pid={os.getpid()}\n')
         faulthandler.enable(file=_log,all_threads=True)
+        if sys.platform == 'win32':
+            # COM can raise handled SEH exceptions while Python finalizes.
+            # Leave diagnostics enabled for the app's entire active lifetime.
+            atexit.register(faulthandler.disable)
         original=sys.excepthook
 
         def hook(kind,error,stack):

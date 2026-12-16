@@ -100,9 +100,7 @@ class LegendControls(QtWidgets.QWidget):
         self.target = LegendCombo()
         self.target.setIconSize(QtCore.QSize(34,16))
         self.editor = ObjectTextEditor(self)
-        self.editor.setProperty('spacingAllowed', False)
-        self.editor.spacing.setEnabled(False)
-        self.editor.spacing.setToolTip('图例间距请在“图形－图例”的间距中调整。')
+        self.editor.configure_spacing(False)
         self.editor.hide()
         self.font_button = preference_button("font")
         self.font_button.clicked.connect(
@@ -209,6 +207,22 @@ class LegendControls(QtWidgets.QWidget):
         key = add(self.plot)
         self.finish_edit(before, "新增图例行")
         self.select_entry(key)
+
+    def move_entry(self, key, offset):
+        from tailor.text_style_controls import legend_rows
+
+        keys = [entry for entry, _, _ in legend_rows(self.plot)]
+        if key not in keys:
+            return
+        index = keys.index(key)
+        neighbor = index + offset
+        if not 0 <= neighbor < len(keys):
+            return
+        before = self.state()
+        order = self.plot.presentation.legend['entry_order']
+        first, second = order.index(key), order.index(keys[neighbor])
+        order[first], order[second] = order[second], order[first]
+        self.finish_edit(before, '调整图例顺序')
 
     def fill_matches(self):
         from tailor.plot_types import icon
@@ -350,13 +364,13 @@ class LegendControls(QtWidgets.QWidget):
             base = {**base, **entry.get("style", {})}
         self.editor.load(base, text)
         self._text_editor_spec = self.editor.spec()
-        self._text_editor_content = self.editor.content.text()
+        self._text_editor_content = self.editor.text()
         if key=='__all__':
             families={entries.get(k,{}).get('style',{}).get('family',base.get('family','sans-serif')) for k,_,_ in rows}
             if len(families)>1:
                 self.editor._mixed_family=True
                 with QtCore.QSignalBlocker(self.editor.family):self.editor.family.setEditText('多种值')
-        self.editor.content.setPlaceholderText("全部图例时每行对应一项；单项图例中Enter换行")
+        self.editor.set_placeholder("全部图例时每行对应一项；单项图例中Enter换行")
 
     def state(self):
         return self.plot.curve_style, copy.deepcopy(self.plot.presentation.legend)
@@ -646,13 +660,42 @@ MARKERS = [
 
 
 class CurveManager(QtWidgets.QWidget):
-    def __init__(self, plot):
+    _ui_fields = frozenset(('visible','axis','label','mode','color','line','width','marker','size'))
+
+    def __init__(self, plot, *, lazy=False):
         super().__init__()
         self.plot, self.loading = plot, False
+        self._lazy_pending = lazy
+        self.curves = QtWidgets.QComboBox(self)
+        self.available = QtWidgets.QComboBox(self)
+        if lazy:
+            self.curves.hide();self.available.hide()
+            from tailor.text_style_controls import connect_font_controls
+            connect_font_controls(plot)
+            self.refresh()
+            return
+        self._build_ui()
+
+    def __getattr__(self, name):
+        if name in self._ui_fields and self.__dict__.get('_lazy_pending', False):
+            self.ensure_built()
+            return self.__dict__[name]
+        raise AttributeError(name)
+
+    def ensure_built(self):
+        if not self._lazy_pending:
+            return
+        current = self.curves.currentData()
+        self._lazy_pending = False
+        self._build_ui()
+        with QtCore.QSignalBlocker(self.curves):
+            self.curves.setCurrentIndex(max(0,self.curves.findData(current)))
+        self.sync_fields()
+
+    def _build_ui(self):
+        plot = self.plot
         form = QtWidgets.QFormLayout(self)
         form.setContentsMargins(0, 0, 0, 0)
-        self.curves = QtWidgets.QComboBox()
-        self.available = QtWidgets.QComboBox(self)
         self.available.hide()
         form.addRow("当前曲线", self.curves)
         self.visible = CheckButton("显示")
@@ -717,7 +760,8 @@ class CurveManager(QtWidgets.QWidget):
         return self.curves.currentData()
 
     def refresh(self):
-        old = getattr(getattr(self.plot,'curve_selection',None),'current',None)
+        selection = getattr(self.plot, 'curve_selection', None)
+        old = selection.selected_source() if selection is not None else None
         self.loading = True
         self.curves.clear()
         self.curves.addItem('—',None)
@@ -734,6 +778,10 @@ class CurveManager(QtWidgets.QWidget):
         self.sync_fields()
 
     def sync_fields(self):
+        if self._lazy_pending:
+            if hasattr(self.plot, 'error_controls'):
+                self.plot.error_controls.sync()
+            return
         if self.loading:
             return
         source = self.current_plot()

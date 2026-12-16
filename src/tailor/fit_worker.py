@@ -6,10 +6,12 @@ from PySide6 import QtCore
 class FitJob(QtCore.QThread):
     progress = QtCore.Signal(int)
 
-    def __init__(self, snapshot, parent=None):
+    def __init__(self, snapshot, parent=None, *, replace_id=None):
         super().__init__(parent)
         self.snapshot = snapshot
+        self.replace_id = replace_id
         self.result = None
+        self.prepared = None
         self.checksum = None
         self.outcome = "pending"
         self.error = ""
@@ -29,7 +31,10 @@ class FitJob(QtCore.QThread):
             if self.isInterruptionRequested():
                 self.outcome = "cancelled"
             else:
+                from tailor.fit_results import prepare_fit_output
+
                 self.result = self.snapshot.best_fit
+                self.prepared = prepare_fit_output(self.snapshot, self.result)
                 self.checksum = self.snapshot._fit_data_checksum
                 self.outcome = "success"
         except Exception as e:  # noqa: BLE001 - relay worker failure to GUI

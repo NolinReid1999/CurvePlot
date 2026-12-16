@@ -11,12 +11,13 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6 import QtCore, QtGui
 
+from tailor.axis_display import axis_display
 from tailor.axis_format import format_tick
 
 AXES = {"x": "bottom", "top": "top", "y": "left", "right": "right"}
 
 
-def axis_defaults():
+def axis_defaults(side=None):
     return {
         "log": False,
         "inverted": False,
@@ -31,15 +32,15 @@ def axis_defaults():
         "notation": "fixed",
         "precision": 0,
         "tick_angle": 0.0,
-        "direction": "out",
+        "direction": "in",
         "grid": False,
         "visible": True,
         "line_visible": True,
         "ticks_visible": True,
         "color": "#202020",
         "minor_count": 4,
-        "labels": True,
-        "title_visible": True,
+        "labels": side not in {"top", "right"},
+        "title_visible": side not in {"top", "right"},
         "axis_width": 1.0,
         "tick_length": 5.0,
         "minor_length": 3.0,
@@ -184,6 +185,7 @@ class NumberAxis(pg.AxisItem):
         return result
 
     def drawPicture(self, painter, axisSpec, tickSpecs, textSpecs):
+        self._curve_break_marks=[]
         # Retain native layout but reject colliding labels across a compressed
         # break. A physical discontinuity must not turn two labels into one.
         if self.settings.get("break_enabled"):
@@ -271,12 +273,13 @@ class NumberAxis(pg.AxisItem):
             from tailor.axis_extensions import break_limits
 
             low, _high, gap = break_limits(self.settings)
-            span = max(self.range[1] - self.range[0], 1e-12)
+            span = self.range[1] - self.range[0]
+            if abs(span)<1e-12:span=1e-12 if span>=0 else -1e-12
             fractions = [
                 (low - self.range[0]) / span,
                 (low + gap - self.range[0]) / span,
             ]
-            if fractions[1] > 0 and fractions[0] < 1:
+            if max(fractions) > 0 and min(fractions) < 1:
                 a, b = axisSpec[1], axisSpec[2]
                 horizontal = self.orientation in {"top", "bottom"}
                 points = [
@@ -304,6 +307,7 @@ class NumberAxis(pg.AxisItem):
                 for point, fraction in zip(points, fractions):
                     if not 0 < fraction < 1:
                         continue
+                    self._curve_break_marks.append(QtCore.QPointF(point))
                     path = QtGui.QPainterPath()
                     if horizontal:
                         path.moveTo(point + QtCore.QPointF(-4, 0))
@@ -426,32 +430,46 @@ class ErrorItems:
         box.sigRangeChanged.connect(self.update_caps)
 
     def update(self, x, y, ex, ey, config, color, xlog=False, ylog=False):
+        x_visible, y_visible = config.get("x_visible", True), config.get("y_visible", True)
+        self.cap = config.get("cap", 4.0)
+        self.x.setVisible(x_visible)
+        self.y.setVisible(y_visible)
+        empty = np.empty(0)
+        if not x_visible:
+            self.x.setData(x=empty, y=empty, left=empty, right=empty)
+        if not y_visible:
+            self.y.setData(x=empty, y=empty, bottom=empty, top=empty)
+        if not x_visible and not y_visible:
+            return
         px, py = display(x, xlog), display(y, ylog)
         valid = np.isfinite(px) & np.isfinite(py)
         pen = pg.mkPen(config.get("color") or color, width=config.get("width", 1.0))
-        self.cap = config.get("cap", 4.0)
         for item, err, values, is_log, horizontal, enabled in (
-            (self.x, ex, x, xlog, True, config.get("x_visible", True)),
-            (self.y, ey, y, ylog, False, config.get("y_visible", True)),
+            (self.x, ex, x, xlog, True, x_visible),
+            (self.y, ey, y, ylog, False, y_visible),
         ):
+            if not enabled:
+                continue
             err = np.broadcast_to(err, np.shape(values))
-            mask = valid & np.isfinite(err) & (err > 0) & enabled
+            mask = valid & np.isfinite(err) & (err > 0)
             # A log error crossing zero has no representable lower endpoint.
             # Omit that side, retaining center and positive side; data is untouched.
-            center = display(values, is_log)
-            lower = center - display(values - err, is_log)
-            upper = display(values + err, is_log) - center
+            center = (px if horizontal else py)[mask]
+            lower = center - display(values[mask] - err[mask], is_log)
+            upper = display(values[mask] + err[mask], is_log) - center
             lower = np.where(np.isfinite(lower), lower, 0)
             upper = np.where(np.isfinite(upper), upper, 0)
             sides = (
-                {"left": lower[mask], "right": upper[mask]}
+                {"left": lower, "right": upper}
                 if horizontal
-                else {"bottom": lower[mask], "top": upper[mask]}
+                else {"bottom": lower, "top": upper}
             )
             item.setData(x=px[mask], y=py[mask], pen=pen, **sides)
         self.update_caps()
 
     def update_caps(self, *args):
+        if not self.x.isVisible() and not self.y.isVisible():
+            return
         dx, dy = self.box.viewPixelSize()
         self.x.setData(beam=abs(dy) * self.cap * 2)
         self.y.setData(beam=abs(dx) * self.cap * 2)
@@ -470,14 +488,12 @@ def error_defaults():
 
 
 class GraphPresentation:
-    def __init__(self, owner, multi=False):
+    def __init__(self, owner, multi=False, *, defer_native=False):
         self.owner, self.multi = owner, multi
-        self.axes = {key: axis_defaults() for key in AXES}
+        self.axes = {key: axis_defaults(key) for key in AXES}
         if not multi:
             for key, mode in getattr(owner.model, "_axis_modes", {}).items():
                 self.axes[key]["axis_type"] = mode
-        for key in ("top", "right"):
-            self.axes[key].update(visible=False, title_visible=False)
         self.curve_overrides = {}
         self.extra_settings = {}
         self.trend_sources = []
@@ -503,7 +519,7 @@ class GraphPresentation:
             "visible": True,
         }
         self.errors = error_defaults()
-        self.frame = {"top": False, "right": False, "bottom": True, "left": True}
+        self.frame = dict.fromkeys(AXES.values(), True)
         self.margins = {"left": 20, "right": 20, "top": 20, "bottom": 20}
         self.top_label = "上 X"
         self.top_min = self.top_max = None
@@ -514,6 +530,9 @@ class GraphPresentation:
         from tailor.graph_defaults import apply
 
         apply(self)
+        self._native_deferred = defer_native
+        if defer_native:
+            return
         item = owner.ui.plot_widget.getPlotItem()
         item.setAxisItems(
             {side: NumberAxis(side, self.axes[key]) for key, side in AXES.items()}
@@ -555,7 +574,13 @@ class GraphPresentation:
         vb = self.owner.ui.plot_widget.getViewBox()
         for box in (self.right_box, self.top_box, self.top_right_box):
             if box is not None:
-                box.setGeometry(vb.sceneBoundingRect())
+                # ViewBox.boundingRect includes a 0.5 px painting allowance.
+                # Using it as another ViewBox's geometry adds that allowance
+                # again, and linkedViewChanged scales the shared X range to
+                # the larger screen rectangle when right tick labels resize.
+                parent = box.parentItem()
+                box.setGeometry(vb.mapRectToItem(parent, vb.rect()) if parent is not None
+                                else vb.mapRectToScene(vb.rect()))
         self.right_box.linkedViewChanged(vb, self.right_box.XAxis)
         if self.top_box is not None:
             self.top_box.linkedViewChanged(vb, self.top_box.YAxis)
@@ -584,6 +609,9 @@ class GraphPresentation:
         )
 
     def load(self, state):
+        if getattr(self, '_native_deferred', False):
+            self.owner.ensure_native_source()
+            return self.owner.presentation.load(state)
         self.extra_settings = copy.deepcopy(state.get("extra_settings", {}))
         self.curve_overrides = copy.deepcopy(state.get("curve_overrides", {}))
         self.trend_sources = copy.deepcopy(state.get("trend_sources", []))
@@ -594,13 +622,15 @@ class GraphPresentation:
         if not state:
             return
         for key in AXES:
-            values = {**axis_defaults(), **state.get("axes", {}).get(key, {})}
+            legacy = state.get("axes", {}).get(key, {})
+            values = {**axis_defaults(), "direction": "out", **legacy}
             self.validate_axis(values)
             self.axes[key].update(values)
         if not self.multi:
             self.owner.model._axis_modes = {
                 key: self.axes[key].get("axis_type", "numeric") for key in ("x", "y")
             }
+        self.frame = {"top": False, "right": False, "bottom": True, "left": True}
         self.frame.update(state.get("frame", {}))
         if not state.get("independent_axis_visibility", False):
             for key, side in AXES.items():
@@ -655,8 +685,12 @@ class GraphPresentation:
                 self.owner.extras.collection.restore_extra(self.extra_settings)
             else:
                 self.owner.extras.load()
+        measurements = getattr(self.owner, "measurements", None)
+        if measurements is not None and measurements.state:
+            measurements.timer.start()
         if hasattr(self.owner, "axis_controls"):
-            self.owner.axis_controls.advanced.sync()
+            if not getattr(self.owner.axis_controls, '_lazy_pending', False):
+                self.owner.axis_controls.advanced.sync()
         if self.extra_settings.get("advanced") and not getattr(self.owner,"_project_restore_pending",False):
             from tailor.advanced_plotting import install_view
 
@@ -806,16 +840,16 @@ class GraphPresentation:
     def has_right(self):
         if not self.multi:
             return self.single_sides["y"] == "right"
-        return any(
-            i.axis == "right" and i.visible for i in self.owner.model._plots.values()
-        )
+        from tailor.fit_workflow import has_visible_fit
+        return any(info.axis == "right" and (info.visible or has_visible_fit(source))
+                   for source, info in self.owner.model._plots.items())
 
     def has_top(self):
         if not self.multi:
             return self.single_sides["x"] == "top"
-        return any(
-            i.x_axis == "top" and i.visible for i in self.owner.model._plots.values()
-        )
+        from tailor.fit_workflow import has_visible_fit
+        return any(info.x_axis == "top" and (info.visible or has_visible_fit(source))
+                   for source, info in self.owner.model._plots.items())
 
     def box_for(self, info):
         if info.x_axis == "top":
@@ -827,6 +861,9 @@ class GraphPresentation:
         )
 
     def apply_axes(self):
+        from tailor.workspace_theme import update_canvas_background
+
+        update_canvas_background(self.owner)
         view = getattr(self.owner, "advanced_view", None)
         if view and view.cfg["kind"] == "3d":
             view.schedule()
@@ -858,19 +895,24 @@ class GraphPresentation:
             config = self.axes[key]
             axis = item.getAxis(side)
             axis.settings = config
+            line, ticks, labels, _ = axis_display(config)
             axis.setLogMode(config["log"])
             from tailor.appearance import ink
 
             axis.setStyle(
                 tickLength=(-1 if config["direction"] == "in" else 1)
-                * max(1, math.ceil(max(config["tick_length"], config["minor_length"]))),
-                showValues=config["labels"],
+                * math.ceil(max(config["tick_length"], config["minor_length"])) if ticks else 0,
+                showValues=labels,
                 maxTextLevel=2 if config.get("axis_type")=="datetime" else 0,
             )
+            if self.multi and config["log"]:
+                # Log tick density and linked view geometry can otherwise keep
+                # shrinking and expanding the label area during a redraw.
+                axis.setStyle(autoReduceTextSpace=False)
             axis.setGrid(False)
             axis.setPen(pg.mkPen(ink(config["color"]), width=config["axis_width"]))
             axis.setTextPen(ink(config["color"]))
-            item.showAxis(side, config["visible"])
+            item.showAxis(side, line)
             axis.picture = None
             axis.update()
         from tailor.axis_extensions import wrap_display_items
@@ -936,6 +978,7 @@ class GraphPresentation:
                     "break_low",
                     "break_high",
                     "break_ratio",
+                    "break_reference_span",
                 ):
                     if field in self.axes[target]:
                         self.axes[source][field] = self.axes[target][field]
@@ -953,6 +996,10 @@ class GraphPresentation:
     def apply_single_items(self):
         if self.multi:
             return
+        # Resolve the selected right/top authority before mapping samples.
+        # apply_axes used to do this after setLogMode, leaving the curve in
+        # linear coordinates when its selected right axis had become log.
+        self.apply_single_sides()
         for item in self.owner.ui.plot_widget.getPlotItem().listDataItems():
             if isinstance(item, pg.PlotDataItem):
                 item.setLogMode(self.axes["x"]["log"], self.axes["y"]["log"])
@@ -1093,19 +1140,23 @@ class GraphPresentation:
             if values is not None
             else (model.x_min, model.x_max, model.y_min, model.y_max)
         )
+        xs = np.concatenate((x - ex, x + ex, x)) if model.x_err_col else x
+        ys = np.concatenate((y - ey, y + ey, y)) if model.y_err_col else y
         return (
-            *self.bounds("top" if self.single_sides['x']=='top' else "x", np.concatenate((x - ex, x + ex, x)), *bounds[:2]),
-            *self.bounds("right" if self.single_sides['y']=='right' else "y", np.concatenate((y - ey, y + ey, y)), *bounds[2:]),
+            *self.bounds("top" if self.single_sides['x']=='top' else "x", xs, *bounds[:2]),
+            *self.bounds("right" if self.single_sides['y']=='right' else "y", ys, *bounds[2:]),
         )
 
-    def set_single_limits(self):
-        a, b, c, d = self.single_limits()
+    def set_single_limits(self, limits=None):
+        a, b, c, d = self.single_limits() if limits is None else limits
         plot = self.owner
         plot._block_range_signal = True
         try:
+            xkey='top' if self.single_sides['x']=='top' else 'x'
+            ykey='right' if self.single_sides['y']=='right' else 'y'
             plot.ui.plot_widget.setRange(
-                xRange=display([a, b], self.axes["x"]),
-                yRange=display([c, d], self.axes["y"]),
+                xRange=display([a, b], self.axes[xkey]),
+                yRange=display([c, d], self.axes[ykey]),
                 padding=0,
                 disableAutoRange=True,
             )
@@ -1199,12 +1250,19 @@ class GraphPresentation:
             axis.grid(False, which="both")
         side = AXES[key]
         side = "bottom" if side == "bottom" else side
-        axes.spines[side].set_visible(config["visible"])
-        axis.set_visible(config["visible"])
+        line, ticks, labels, show_title = axis_display(config)
+        axes.spines[side].set_visible(line)
+        axis.set_visible(line)
+        for which, length in (("major", "tick_length"), ("minor", "minor_length")):
+            axes.tick_params(
+                axis="x" if horizontal else "y", which=which,
+                length=config[length] if ticks and config[which + "_visible"] else 0,
+                **{"label" + side: labels and which == "major"},
+            )
         axes.spines[side].set_color(config["color"])
         title = font_spec(style, key + "_label")
         (axes.set_xlabel if horizontal else axes.set_ylabel)(
-            label,
+            label if show_title else "",
             color=config["color"],
             fontsize=title["size"],
             fontfamily=export_font_families(title["family"]),

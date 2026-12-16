@@ -91,7 +91,7 @@ def percent_values(values):
 def restrict_advanced(plot):
     """Keep inspectable pages; disable operations unsupported by advanced plots."""
     for i in range(plot.property_tabs.count()):
-        if plot.property_tabs.tabText(i)=='拟合':
+        if plot.property_tabs.tabText(i) in {'拟合', '计算'}:
             plot.property_tabs.setTabEnabled(i,True)
             plot.property_tabs.widget(i).setEnabled(False)
     graph=plot.preferences.graph
@@ -133,6 +133,7 @@ class AdvancedView(QtCore.QObject):
         self.rendering = False
         self.data_epoch = 0
         self.reset = True
+        self._restore_initial_view = False
         self.timer = QtCore.QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.render)
@@ -147,7 +148,9 @@ class AdvancedView(QtCore.QObject):
         from tailor.appearance import manager
 
         manager().changed.connect(self.theme_changed)
-        self.dark = manager().dark(True)
+        from tailor.workspace_theme import canvas_background
+
+        self.dark = canvas_background(plot) == "#000000"
         plot.installEventFilter(self)
         self.schedule(True)
 
@@ -159,7 +162,9 @@ class AdvancedView(QtCore.QObject):
     def theme_changed(self):
         from tailor.appearance import manager
 
-        dark = manager().dark(True)
+        from tailor.workspace_theme import canvas_background
+
+        dark = canvas_background(self.plot) == "#000000"
         if dark != self.dark:
             self.dark = dark
             if self.native:
@@ -264,6 +269,9 @@ class AdvancedView(QtCore.QObject):
             return
         if self.rendering or getattr(self.plot, "_graph_disposed", False):
             return
+        from tailor.workspace_theme import canvas_background
+
+        self.dark = canvas_background(self.plot) == "#000000"
         self.rendering = True
         self.last_error = None
         # Restoring a saved view is not a user request for Default View.
@@ -293,7 +301,7 @@ class AdvancedView(QtCore.QObject):
                     doc.ui.plot_widget.getPlotItem()
                     for doc in self.native.panels.values()
                 ]
-                if self.reset:
+                if self.reset or (self.cfg["kind"] == "bar" and self._restore_initial_view):
                     self.native.reset()
             else:
                 self.switch_canvas("3d")
@@ -619,11 +627,6 @@ class AdvancedView(QtCore.QObject):
     def three_d(self):
         from dataclasses import replace
 
-        from matplotlib.font_manager import FontProperties
-
-        from tailor.appearance import ink as text_ink
-        from tailor.text_style_controls import font_spec
-
         if (not self.reset and hasattr(self,'ax') and
                 getattr(self,'_three_state',None)==self.three_state()):
             self.ax.view_init(elev=self.cfg.get('elevation',30),azim=self.cfg.get('azimuth',-60))
@@ -767,38 +770,7 @@ class AdvancedView(QtCore.QObject):
         )
         self.figure.set_facecolor(background)
         self.ax.set_facecolor(background)
-        titles = [
-            self.plot.model.x_label,
-            self.plot.model.y_label,
-            self.plot.presentation.right_label,
-        ]
-        for axis, title, key in zip(
-            (self.ax.xaxis, self.ax.yaxis, self.ax.zaxis), titles, ("x", "y", "right")
-        ):
-            axis.labelpad = 8
-            spec = font_spec(style, key + "_label")
-            family = [spec["family"], "PingFang SC", "DejaVu Sans"]
-            axis.set_label_text(
-                QtGui.QTextDocumentFragment.fromHtml(title).toPlainText(),
-                color=text_ink(spec["color"]),
-                fontproperties=FontProperties(
-                    family=family,
-                    size=spec["size"],
-                    weight="bold" if spec["bold"] else "normal",
-                    style="italic" if spec["italic"] else "normal",
-                ),
-            )
-            tick = font_spec(style, key + "_ticks")
-            for label in axis.get_ticklabels():
-                label.set_fontproperties(
-                    FontProperties(
-                        family=[tick["family"], "PingFang SC", "DejaVu Sans"],
-                        size=tick["size"],
-                        weight="bold" if tick["bold"] else "normal",
-                        style="italic" if tick["italic"] else "normal",
-                    )
-                )
-                label.set_color(text_ink(tick["color"]))
+        for axis in (self.ax.xaxis, self.ax.yaxis, self.ax.zaxis):
             axis.line.set_color(ink)
             axis.set_pane_color((*pg.mkColor(background).getRgbF()[:3], 1))
         self.ax.tick_params(color=ink)
@@ -829,11 +801,12 @@ class AdvancedView(QtCore.QObject):
         self._three_state=self.three_state()
 
     def render_three_legend(self):
-        from matplotlib.font_manager import FontProperties
         from matplotlib.lines import Line2D
 
+        from tailor.three_d_axes import text_font
+
         from tailor.appearance import ink
-        from tailor.text_style_controls import font_spec
+        from tailor.text_style_controls import font_spec, export_font_families
 
         p = self.plot.presentation
         self.three_legend_keys = []
@@ -894,14 +867,7 @@ class AdvancedView(QtCore.QObject):
                 **font_spec(self.plot.curve_style, "legend"),
                 **p.legend.get("entries", {}).get(key, {}).get("style", {}),
             }
-            text.set_fontproperties(
-                FontProperties(
-                    family=[spec["family"], "PingFang SC", "DejaVu Sans"],
-                    size=spec["size"],
-                    weight="bold" if spec["bold"] else "normal",
-                    style="italic" if spec["italic"] else "normal",
-                )
-            )
+            text.set_fontproperties(text_font(spec))
             text.set_color(ink(spec["color"]))
             text.set_picker(True)
         self.three_legend = legend
@@ -990,6 +956,13 @@ class AdvancedView(QtCore.QObject):
         if self.cfg["kind"] != "3d":
             from tailor.canvas_export import export_canvas
 
+            if self.cfg["kind"] == "bar":
+                # A bar chart fills one native plot. Export its scene directly
+                # instead of painting the container's child widgets to PDF/PNG.
+                doc = self.native.current() if self.native else None
+                if doc is None:
+                    raise ValueError("柱状图尚未完成加载。")
+                return export_canvas(doc, filename, dpi)
             return export_canvas(self.plot, filename, dpi, view_override=self.canvas)
         path = Path(filename)
         from tailor.app_preferences import export_options
@@ -1014,11 +987,91 @@ class AdvancedView(QtCore.QObject):
 
 
 class AdvancedControls(FoldPanel):
-    def __init__(self, document):
+    _lazy_ui_attributes = frozenset((
+        'azimuth', 'bar_gap', 'bar_mode', 'baseline', 'cmap', 'colorbar', 'columns',
+        'display_limit', 'draw', 'elevation', 'errors', 'exit_button', 'font_button',
+        'graph_templates', 'horizontal', 'kind', 'layout_fields', 'layout_slot',
+        'layout_target', 'levels', 'line', 'message', 'numbering', 'object_menu',
+        'object_row', 'objects', 'order', 'order_row', 'projection', 'rows',
+        'share_x', 'share_y', 'style_target', 'text_target', 'three_mode', 'unified',
+        'width', 'xyz', 'multi', 'fixed_header', 'panel_chips', 'preset_buttons',
+        'layout_axes', 'panel_parameters', 'view_parameters', 'density_parameters',
+        'bar_parameters', 'bar_setup', 'panel_setup', 'three_setup',
+    ))
+
+    def __init__(self, document, *, lazy=False):
         super().__init__(document)
         self.document, self.owner = document, document.main_window
         self.plot = document if hasattr(document, "presentation") else None
         self.loading = False
+        self.refs = []
+        self._lazy_pending = lazy
+        self._prepare_steps = None
+        self._prepare_timer = QtCore.QTimer(self)
+        self._prepare_timer.setSingleShot(True)
+        self._prepare_timer.timeout.connect(self._prepare_step)
+        if lazy:
+            document.installEventFilter(self)
+            self._prepare_timer.start(0)
+        if not lazy:
+            self._build_ui()
+
+    def __getattr__(self, name):
+        if name in self._lazy_ui_attributes and self.__dict__.get('_lazy_pending', False):
+            self.ensure_built()
+            return object.__getattribute__(self, name)
+        raise AttributeError(name)
+
+    def ensure_built(self):
+        if not self._lazy_pending:
+            return
+        self._prepare_timer.stop()
+        self._begin_prepare()
+        while self._lazy_pending:self._next_prepare()
+
+    def _begin_prepare(self):
+        if self._prepare_steps is not None:return
+        self._prepare_loading = self.loading
+        self._prepare_enabled = not self.testAttribute(QtCore.Qt.WA_ForceDisabled)
+        self.setEnabled(False)
+        self.loading = False
+        self._prepare_steps = self._build_ui_steps()
+
+    def _next_prepare(self):
+        self._lazy_pending = False
+        complete = False
+        try:next(self._prepare_steps)
+        except StopIteration:complete = True
+        finally:self._lazy_pending = not complete
+        if not complete:return
+        self._prepare_steps = None
+        if not self.refs and not self.plot:self.follow_selection()
+        self.sync_refs()
+        self.loading = self._prepare_loading
+        self.setEnabled(self._prepare_enabled)
+
+    def _prepare_step(self):
+        if not self._lazy_pending or getattr(self.document,'_graph_disposed',False):return
+        if not self.document.isVisible():return
+        if getattr(self.document,'_inspector_initializing',False):
+            self._prepare_timer.start(10);return
+        self._begin_prepare();self._next_prepare()
+        if self._lazy_pending:self._prepare_timer.start(0)
+
+    def eventFilter(self, watched, event):
+        if watched is self.document and event.type()==QtCore.QEvent.Show and self._lazy_pending:
+            self._prepare_timer.start(0)
+        return False
+
+    def showEvent(self, event):
+        if self._lazy_pending:self._prepare_timer.start(0)
+        super().showEvent(event)
+
+    def _build_ui(self):
+        for _ in self._build_ui_steps():pass
+
+    def _build_ui_steps(self):
+        document = self.document
         self.kind = combo(KINDS)
         self.objects = QtWidgets.QToolButton()
         self.objects.setProperty("choiceField", True)
@@ -1035,7 +1088,7 @@ class AdvancedControls(FoldPanel):
         self.object_menu = ColumnMenu(self.objects)
         self.objects.setMenu(self.object_menu)
         self.object_menu.aboutToShow.connect(self.fill_objects)
-        self.refs = []
+        self.refs = getattr(self, 'refs', [])
         if not self.plot:
             document.ui.data_view.selectionModel().selectionChanged.connect(
                 self.follow_selection
@@ -1058,6 +1111,7 @@ class AdvancedControls(FoldPanel):
         self.exit_button.clicked.connect(self.exit_mode)
         source.addWidget(self.exit_button)
         self.add_section("高级绘图", source, True)
+        yield
         self.bar_mode = combo(
             [("分组", "grouped"), ("堆叠", "stacked"), ("百分比堆叠", "percent")]
         )
@@ -1070,6 +1124,7 @@ class AdvancedControls(FoldPanel):
         form.addWidget(row("柱宽比例", self.width))
         form.addWidget(row(self.horizontal, self.errors))
         self.add_section("柱状图设置", form, True)
+        yield
         self.three_mode = combo(
             [
                 ("XYZ散点", "scatter"),
@@ -1112,6 +1167,7 @@ class AdvancedControls(FoldPanel):
             "只限制交互图形的显示密度；原表与计算保留全部点，导出使用当前显示密度。为保留XYZ极值，最多额外保留6个点。"
         )
         self.add_section("三维图设置", form, True)
+        yield
         self.rows = number(1, 20, 1, 0,unit="行")
         self.columns = number(1, 8, 2, 0,unit="列")
         self.share_x = toggle_button("共享X轴")
@@ -1126,6 +1182,7 @@ class AdvancedControls(FoldPanel):
         form.addWidget(row(self.share_x, self.share_y))
         form.addWidget(row(self.unified, self.numbering))
         self.add_section("组图设置", form, True)
+        yield
         self.layout_target = QtWidgets.QComboBox()
         self.layout_slot = combo(
             [
@@ -1181,6 +1238,7 @@ class AdvancedControls(FoldPanel):
             )
         )
         self.add_section("子图布局", layout, True)
+        yield
         self.bar_gap = number(0, 0.9, 0.1, 2)
         self.bar_gap.setSingleStep(0.01)
         self.baseline = number(-1e12, 1e12, 0, 3)
@@ -1214,6 +1272,7 @@ class AdvancedControls(FoldPanel):
         form.addWidget(row("线条对象", self.style_target, self.line))
         form.addWidget(row("文字对象", self.text_target, self.font_button))
         self.add_section("字体与线条", form, True)
+        yield
         from tailor.workflow_templates import GraphTemplateControls
 
         self.graph_templates = GraphTemplateControls(document)
@@ -1226,15 +1285,17 @@ class AdvancedControls(FoldPanel):
         self.message.setWordWrap(True)
         self.message.setParent(self)
         self.message.hide()
+        yield
         self.kind.currentIndexChanged.connect(self.choose)
         self.three_mode.currentIndexChanged.connect(self.choose)
         self.bar_mode.currentIndexChanged.connect(self.choose)
         self.colorbar.toggled.connect(self.choose)
         self.sync_refs()
         self.choose()
+        yield
         from tailor.advanced_ui import install
 
-        install(self)
+        yield from install(self, deferred=True)
         observed=list(sheets(self.owner).values())
         candidate=getattr(document,'data_sheet',document)
         if hasattr(getattr(candidate,'model',None),'columnLabels') and candidate not in observed:observed.append(candidate)
@@ -1243,6 +1304,7 @@ class AdvancedControls(FoldPanel):
             sheet.model.modelReset.connect(self.refresh_column_choices)
 
     def refresh_column_choices(self,*args):
+        if self._lazy_pending:return
         self.sync_refs()
 
     def follow_selection(self, *args):
@@ -1264,6 +1326,7 @@ class AdvancedControls(FoldPanel):
             and sheet.model.column_metadata(c)["role"] not in {"X", "XErr", "YErr"}
         ]
         self.refs = refs
+        if self._lazy_pending:return
         self.sync_refs()
 
     def fill_objects(self):
@@ -1308,6 +1371,8 @@ class AdvancedControls(FoldPanel):
         self.refs=[];self.sync_refs()
 
     def sync_refs(self):
+        if self._lazy_pending:
+            self.ensure_built()
         available = sheets(self.owner)
         self.refs = [ref for ref in self.refs if ref[0] in available and ref[1] in __import__("tailor.choice_catalog",fromlist=["visible_columns"]).visible_columns(available[ref[0]].model)]
         self.order.clear()
@@ -1372,6 +1437,7 @@ class AdvancedControls(FoldPanel):
             self.order.setCurrentRow(other)
 
     def choose(self, *args):
+        if self._lazy_pending:self.ensure_built()
         kind = self.kind.currentData()
         if not self.loading:
             target = (
@@ -1416,6 +1482,7 @@ class AdvancedControls(FoldPanel):
         if hasattr(self,"three_setup"):self.three_setup.sync_roles()
 
     def sync_target_actions(self,*args):
+        if self._lazy_pending:self.ensure_built()
         kind=self.kind.currentData()
         xyz=[box.currentData() for box in self.xyz]
         valid=all(ref is not None for ref in xyz) and len({tuple(ref) for ref in xyz if ref is not None})==3 if kind=='3d' else bool(self.refs)
@@ -1556,9 +1623,8 @@ class AdvancedControls(FoldPanel):
         if cfg["kind"] == "3d" and (
             created or old.get("kind") != "3d" or old.get("xyz") != cfg["xyz"]
         ):
-            target.presentation.axes["right"].update(
-                visible=True, title_visible=True
-            )
+            for axis in ("right", "top"):
+                target.presentation.axes[axis].update(visible=True, labels=True, title_visible=True)
             target.presentation.top_label = old.get("colorbar_title", "强度")
             from tailor.column_titles import remark
             def label(ref):

@@ -27,7 +27,12 @@ def parameter_unit(preset,name,units):
     if not preset:return ''
     x,y=units.get('x',''),units.get('y','')
     name=re.sub(r'^p\d+_','',name)
-    if name in {'center','sigma','decay','origin','breakpoint','breakpoint2','fwhm','period','shift'}:
+    if name.startswith('decay') or name in {'start','width','half_life'}:return x
+    if name in {'high','low','peak_to_peak','sine_maximum','sine_minimum','envelope_span_at_origin'} or re.fullmatch(r'amplitude\d+',name):return y
+    if name=='midpoint':return '' if preset=='dose_response' else x
+    if name=='baseline_slope':return quotient(y,x)
+    if name=='hill':return '1'
+    if name in {'center','sigma','decay','origin','breakpoint','breakpoint2','fwhm','x_intercept','period','shift'}:
         if name=='shift' and preset in {'sine','damped_sine'}:return 'rad'
         return x
     if name in {'offset','intercept','height','c'}:return y

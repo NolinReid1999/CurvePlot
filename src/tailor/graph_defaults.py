@@ -73,7 +73,7 @@ GROUPS = {
 }
 
 LEGEND_FIELDS = {'columns', 'border', 'background', 'visible', 'spacing',
-                 'border_style', 'background_style'}
+                 'border_style', 'background_style', 'position'}
 
 
 def legend_defaults(value):
@@ -121,6 +121,9 @@ def clear_all():
     legacy = axis_settings()
     legacy.clear(); legacy.sync()
     _invalid_noted.clear()
+    template_events = getattr(QtWidgets.QApplication.instance(), "_drawing_template_events", None)
+    if template_events is not None:
+        template_events.selection.emit()
 
 
 _invalid_noted = set()
@@ -186,6 +189,10 @@ def read(key):
                 raise ValueError('invalid default margins')
         elif key == 'legend':
             value = legend_defaults(value)
+            position = value.get('position')
+            if position is not None and (not isinstance(position, list) or len(position) != 2
+                    or any(type(v) not in (int, float) or not math.isfinite(v) for v in position)):
+                raise ValueError('invalid legend position')
             if type(value.get('columns',1)) is not int or not 1 <= value.get('columns',1) <= 20: raise ValueError('invalid legend columns')
             for name,lo,hi in [('spacing',0,30)]:
                 if name in value and (type(value[name]) not in (int,float) or not math.isfinite(value[name]) or not lo <= value[name] <= hi): raise ValueError('invalid legend size')
@@ -247,7 +254,7 @@ def save(plot, key):
     settings().setValue(key, json.dumps(capture(plot, key), ensure_ascii=False))
 
 
-def new_style():
+def new_style(series_index=0):
     from tailor.curve_style import CurveStyle
 
     values = {"mode": "line", "line_width": DEFAULT_LINE_WIDTH,
@@ -258,7 +265,11 @@ def new_style():
     for key, spec in values.get("text_styles", {}).items():
         axis_fonts[key] = {**axis_fonts.get(key, {}), **spec}
     values["text_styles"] = axis_fonts
-    return CurveStyle(**values)
+    style = CurveStyle(**values)
+    if series_index:
+        from tailor.drawing_templates import for_new_series
+        return for_new_series(style, series_index)
+    return style
 
 
 def derived_width(plot=None):
@@ -282,6 +293,9 @@ def apply(pres):
             config['tick_length'] = config['minor_length'] = 0
     pres.margins.update(read("margins") or {})
     pres.legend.update(read("legend") or {})
+    background = settings().value("drawing_background", "", type=str)
+    if background in {"light", "dark"}:
+        pres.extra_settings["drawing_background"] = background
 
 
 class DefaultsPage(QtWidgets.QWidget):

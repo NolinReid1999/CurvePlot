@@ -107,6 +107,9 @@ def apply_style(plot, style, dirty=True):
 
 
 def build_panel(plot):
+    import sys
+    if sys.platform == 'win32' and getattr(plot, '_hidden_curve_source', False):
+        return build_source_panel(plot)
     # Remove the old bottom controls and right-side layout without losing signals.
     main = plot.ui.horizontalLayout
     main.removeItem(plot.ui.verticalLayout_2)
@@ -290,6 +293,36 @@ def build_panel(plot):
     apply_style(plot, plot.curve_style, dirty=False)
 
 
+def build_source_panel(plot):
+    """Keep the native fitter owned, without an unused second graph inspector."""
+    main = plot.ui.horizontalLayout
+    main.removeItem(plot.ui.verticalLayout_2)
+    plot.ui.verticalLayout_2.setParent(None)
+    fit = QtWidgets.QWidget(plot)
+    fit.setLayout(plot.ui.verticalLayout_2)
+    plot.property_tabs = InspectorTabs(plot)
+    graph = QtWidgets.QWidget(plot.property_tabs)
+    layout = QtWidgets.QVBoxLayout(graph)
+    layout.addLayout(QtWidgets.QFormLayout())
+    graph.setParent(plot)
+    graph.hide()
+    plot._source_style_parking = graph
+    for widget, title in ((fit, '拟合'),):
+        scroll = QtWidgets.QScrollArea(plot.property_tabs)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(widget)
+        plot.property_tabs.addTab(scroll, title)
+    plot.property_tabs.hide()
+    from tailor.preference_pages import PreferenceHost
+    plot._preference_container = PreferenceHost(plot, None)
+    plot._preference_container.setParent(plot)
+    plot._preference_container.hide()
+    from tailor.text_style_controls import TextSelectionFrame
+    plot.text_selection = TextSelectionFrame(plot)
+    plot._minimal_source_shell = True
+    apply_style(plot, plot.curve_style, dirty=False)
+
+
 def build_overlay_panel(plot):
     """Keep overlay axes, export and curve selection in the same right-side area."""
     main = plot.ui.horizontalLayout
@@ -381,6 +414,9 @@ def dispose_graph(plot):
 
     clear_graph_previews(plot.main_window, {plot})
     plot._graph_disposed = True
+    if plot.__dict__.get('_native_source_pending', False):
+        plot._source_timer.stop()
+        return
     if getattr(plot, "advanced_view", None):
         plot.advanced_view.close()
     if hasattr(plot, "extras"):
@@ -393,6 +429,8 @@ def dispose_graph(plot):
         plot._inspector_initializing = False
     if hasattr(plot, "_source_timer"):
         plot._source_timer.stop()
+    if getattr(plot, '_native_source_pending', False):
+        return
     # Anchored legend widgets can receive geometry signals while Qt destroys
     # their ViewBox. Freeze notifications only for the scene being disposed;
     # pyqtgraph then closes its items without calling into a deleted parent.

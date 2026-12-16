@@ -71,6 +71,11 @@ def export_canvas(plot, filename, dpi=None, view_override=None):
     )
     os.close(fd)
     hidden = []
+    page = getattr(plot, "measurements", None)
+    if page is not None:
+        for item in page.selection_items:
+            hidden.append((item, item.isVisible()))
+            item.hide()
     native_selections = []
     native = getattr(getattr(plot, "advanced_view", None), "native", None)
     if native:
@@ -204,10 +209,14 @@ def export_canvas(plot, filename, dpi=None, view_override=None):
                 raise OSError("PNG 写入失败。")
         if Path(temp).stat().st_size == 0:
             raise OSError("导出为空，未覆盖目标文件。")
+        # QPainter.end() does not close QPdfWriter/QSvgGenerator's file on
+        # Windows. Release the writer before the atomic replacement.
+        device = None
         os.replace(temp, path)
     finally:
         if painter.isActive():
             painter.end()
+        device = None
         restore_cosmetic_pens(pen_changes)
         view.setProperty("exportPixelScale", None)
         for item, options in vectors:

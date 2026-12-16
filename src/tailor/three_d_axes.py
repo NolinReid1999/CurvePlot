@@ -6,8 +6,9 @@ from matplotlib.font_manager import FontProperties
 from PySide6 import QtGui
 
 from tailor.appearance import ink
+from tailor.axis_display import axis_display
 from tailor.axis_format import format_tick
-from tailor.text_style_controls import font_spec
+from tailor.text_style_controls import export_font_families, font_spec
 from tailor.tick_expression import calculate
 
 NAMES = {"x": "X轴", "y": "Y轴", "right": "Z轴", "top": "色标"}
@@ -47,6 +48,15 @@ def interval_locator(axis, spacing):
     return ticker.MultipleLocator(spacing)
 
 
+def text_font(spec):
+    return FontProperties(
+        family=export_font_families(spec["family"]),
+        size=spec["size"],
+        weight="bold" if spec["bold"] else "normal",
+        style="italic" if spec["italic"] else "normal",
+    )
+
+
 def apply(view):
     p, plot, ax = view.plot.presentation, view.plot, view.ax
     for key, axis, dim in (
@@ -55,18 +65,14 @@ def apply(view):
         ("right", ax.zaxis, "z"),
     ):
         cfg = p.axes[key]
+        line_visible, ticks_visible, labels_visible, title_visible = axis_display(cfg)
         title = getattr(p if key == "right" else plot.model, key + "_label")
         spec = font_spec(plot.curve_style, key + "_label")
         tick = font_spec(plot.curve_style, key + "_ticks")
         axis.set_label_text(
-            plain(title,spec) if cfg["title_visible"] else "",
+            plain(title,spec) if title_visible else "",
             color=ink(spec["color"]),
-            fontproperties=FontProperties(
-                family=[spec["family"], "PingFang SC", "DejaVu Sans"],
-                size=spec["size"],
-                weight="bold" if spec["bold"] else "normal",
-                style="italic" if spec["italic"] else "normal",
-            ),
+            fontproperties=text_font(spec),
         )
         axis.labelpad = 8 + (cfg["tick_length"] if cfg["direction"] == "out" else 0)
         getattr(ax, "set_" + dim + "scale")("log" if cfg["log"] else "linear")
@@ -119,12 +125,12 @@ def apply(view):
         axis.set_major_formatter(ticker.FuncFormatter(label))
         axis.line.set_color(ink(cfg["color"]))
         axis.line.set_linewidth(cfg["axis_width"])
-        axis.line.set_visible(cfg["visible"] and cfg.get('line_visible', True))
+        axis.line.set_visible(line_visible)
         adapt_projected_ticks(axis,cfg)
         ax.tick_params(
             axis=dim,
             which="major",
-            length=cfg["tick_length"] if cfg["major_visible"] and cfg.get('ticks_visible', True) else 0,
+            length=cfg["tick_length"] if cfg["major_visible"] and ticks_visible else 0,
             width=cfg["axis_width"],
             direction=cfg["direction"],
             labelsize=tick["size"],
@@ -133,22 +139,15 @@ def apply(view):
         ax.tick_params(
             axis=dim,
             which="minor",
-            length=cfg["minor_length"] if cfg["minor_visible"] and cfg.get('ticks_visible', True) else 0,
+            length=cfg["minor_length"] if cfg["minor_visible"] and ticks_visible else 0,
             direction=cfg["direction"],
         )
         for label in axis.get_ticklabels():
-            label.set_fontproperties(
-                FontProperties(
-                    family=[tick["family"], "PingFang SC", "DejaVu Sans"],
-                    size=tick["size"],
-                    weight="bold" if tick["bold"] else "normal",
-                    style="italic" if tick["italic"] else "normal",
-                )
-            )
+            label.set_fontproperties(text_font(tick))
             from tailor.axis_text import effective_angle
             label.set_rotation(effective_angle(cfg))
             label.set_rotation_mode('anchor')
-            label.set_visible(cfg["labels"] and cfg["visible"])
+            label.set_visible(labels_visible)
             label.set_picker(True)
         axis.label.set_picker(True)
         axis._axinfo["grid"].update(
@@ -188,28 +187,54 @@ def apply(view):
 
 
 def apply_colorbar(view, bar):
+    from tailor.axis_tick_policy import display_format, label_precision, linear_ticks, numeric_spacing, smart_ticks
+
     p = view.plot.presentation
     cfg = p.axes["top"]
+    line_visible, ticks_visible, labels_visible, title_visible = axis_display(cfg)
     spec = font_spec(view.plot.curve_style, "top_label")
     tick = font_spec(view.plot.curve_style, "top_ticks")
     bar.set_label(
-        plain(p.top_label,spec) if cfg["title_visible"] else "",
-        fontsize=spec["size"],
+        plain(p.top_label,spec) if title_visible else "",
+        fontproperties=text_font(spec),
         color=ink(spec["color"]),
     )
     bar.ax.tick_params(
         labelsize=tick["size"],
         colors=ink(tick["color"]),
-        length=cfg["tick_length"] if cfg["visible"] and cfg["major_visible"] and cfg.get('ticks_visible', True) else 0,
+        length=cfg["tick_length"] if cfg["major_visible"] and ticks_visible else 0,
         direction=cfg["direction"],
     )
-    bar.formatter = ticker.FuncFormatter(lambda value, pos: format_value(cfg, value))
+    low, high = sorted(bar.mappable.get_clim())
+    custom = cfg.get("custom_ticks", [])
+    if custom:
+        ticks = sorted(value for value, _ in custom if low <= value <= high)
+        spacing = min(np.diff(ticks), default=high - low)
+    elif cfg.get("major"):
+        spacing = cfg["major"]
+        ticks = linear_ticks(low, high, spacing)
+    else:
+        spacing, ticks = smart_ticks(low, high, cfg.get("major_count", 5))
+
+    def label(value, pos):
+        step = numeric_spacing(cfg, spacing, value)
+        active = display_format(cfg, step)
+        active["precision"] = label_precision(active, step, value)
+        return format_value(active, value, tick)
+
+    bar.locator = ticker.FixedLocator(ticks)
+    bar.formatter = ticker.FuncFormatter(label)
     bar.update_ticks()
-    bar.outline.set_visible(cfg["visible"] and cfg.get('line_visible', True))
+    bar.outline.set_visible(line_visible)
     bar.outline.set_edgecolor(ink(cfg["color"]))
     bar.outline.set_linewidth(cfg["axis_width"])
+    from tailor.axis_text import effective_angle
+
     for label in bar.ax.get_yticklabels():
-        label.set_visible(cfg["labels"] and cfg["visible"])
+        label.set_fontproperties(text_font(tick))
+        label.set_rotation(effective_angle(cfg))
+        label.set_rotation_mode("anchor")
+        label.set_visible(labels_visible)
 
 
 def adapt_projected_ticks(axis, cfg):
@@ -230,6 +255,7 @@ def adapt_projected_ticks(axis, cfg):
         center=np.asarray(proj3d.proj_transform(*centers,self.axes.M)[:2])
         center=trans.transform(center)
         info=self._axinfo['tick'];outward=info['outward_factor'];inward=info['inward_factor']
+        _, ticks_visible, labels_visible, _ = axis_display(settings)
         for tick in ticks:
             line=tick.tick1line
             xy=np.column_stack(line.get_data())
@@ -239,9 +265,9 @@ def adapt_projected_ticks(axis, cfg):
             norm=np.linalg.norm(vector)
             enabled=settings['major_visible'] if tick._major else settings['minor_visible']
             length=settings['tick_length'] if tick._major else settings['minor_length']
-            line.set_visible(bool(settings['visible'] and settings.get('ticks_visible',True) and enabled and length>0 and norm>1e-12))
+            line.set_visible(bool(ticks_visible and enabled and length>0 and norm>1e-12))
             tick.tick2line.set_visible(False)
-            tick.label1.set_visible(bool(tick._major and settings['labels'] and settings['visible']))
+            tick.label1.set_visible(bool(tick._major and labels_visible))
             tick.label2.set_visible(False)
             if norm<=1e-12:continue
             vector=vector/norm

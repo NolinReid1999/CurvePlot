@@ -14,6 +14,10 @@ class CurveSelection(QtCore.QObject):
         self.suspended = False
         self.bind()
         plot.ui.plot_widget.scene().sigMouseClicked.connect(self.background_clicked)
+        if not (getattr(plot, '_inset_parent', None) or getattr(plot, '_hidden_curve_source', False)):
+            from tailor.plot_context_menu import PlotContextMenu
+
+            self.context_menu = PlotContextMenu(plot)
 
     def bind(self):
         items = (
@@ -29,9 +33,7 @@ class CurveSelection(QtCore.QObject):
             clicked=lambda *args,source=source:self.clicked(source,args)
             item.sigClicked.connect(clicked)
             item.curve.sigClicked.connect(clicked)
-            item.sigPointsClicked.connect(
-                lambda *args, source=source: self.select(source)
-            )
+            item.sigPointsClicked.connect(clicked)
         self.refresh()
 
     def clicked(self, source, args):
@@ -116,6 +118,17 @@ class CurveSelection(QtCore.QObject):
             self.plot.preferences.clear_curve_target()
             self.plot.axis_controls.sync()
 
+    def selected_source(self):
+        if self.current is not None:
+            return self.current
+        key = self.plot._selected_drawn_key
+        if key:
+            from tailor.fit_workflow import fit_owner
+            target = fit_owner(self.plot, key)
+            if target is not None:
+                return target[0]
+        return None
+
     def clear_decoration(self):
         if self.item is not None:
             import shiboken6
@@ -163,7 +176,10 @@ class CurveSelection(QtCore.QObject):
         width = pg.mkPen(pen).widthF() if pen is not None else 1.5
         item.setShadowPen(pg.mkPen("#3d9dff", width=width + 5))
         if item.opts.get("symbol") is not None:
-            item.scatter.setPen(pg.mkPen("#3d9dff", width=1.5))
+            width = 1.5
+            if pg.mkBrush(item.opts.get("symbolBrush")).style() == QtCore.Qt.NoBrush:
+                width = pg.mkPen(item.opts.get("symbolPen")).widthF() + 1.0
+            item.scatter.setPen(pg.mkPen("#3d9dff", width=width))
 
 
 def hide_button(plot, parent=None):

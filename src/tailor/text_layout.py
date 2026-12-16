@@ -15,14 +15,15 @@ def alphabetic(char):
             not any(s in name for s in ('IDEOGRAPH','CJK','HIRAGANA','KATAKANA','HANGUL')))
 
 
-def selected_letters(cursor):
+def selected_letters(cursor, *, include_digits=False):
     if not cursor.hasSelection():return []
     start,end=cursor.selectionStart(),cursor.selectionEnd()
     text=cursor.document().toPlainText()
     position=0;result=[]
     for index,char in enumerate(text):
         count=2 if ord(char)>0xffff else 1
-        if start<=position and position+count<=end and alphabetic(char):
+        eligible = alphabetic(char) or (include_digits and char.isdecimal())
+        if start <= position and position + count <= end and eligible:
             cluster=count;tail=index+1
             while tail<len(text) and unicodedata.combining(text[tail]) and position+cluster<end:
                 cluster+=2 if ord(text[tail])>0xffff else 1;tail+=1
@@ -31,8 +32,8 @@ def selected_letters(cursor):
     return result
 
 
-def format_letters(cursor, operation):
-    letters=selected_letters(cursor)
+def format_letters(cursor, operation, *, include_digits=False):
+    letters = selected_letters(cursor, include_digits=include_digits)
     if not letters:return
     edit=QtGui.QTextCursor(cursor.document());edit.beginEditBlock()
     try:

@@ -3,10 +3,12 @@ import json
 from datetime import datetime
 from pathlib import Path
 from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import isValid
 from tailor.app_preferences import preferences
 from tailor.compact_controls import CheckButton
 
-TITLES = ['自动保存与恢复', '保存位置', '性能选项', '界面外观', '默认格式', '默认导出参数', '撤销容量', '意见反馈', '本地诊断日志', '关于']
+TITLES = ['AI 接入', '绘图模板', '自动保存与恢复', '保存位置', '性能选项', '界面外观', '功能区排序', '默认格式', '默认导出参数', '撤销容量', '关于']
+WEBSITE = "https://nolinreid1999.github.io/CurvePlot/#features"
 
 
 def page(title, description):
@@ -47,7 +49,9 @@ def button(text, callback):
 
 def owner():
     window = getattr(QtWidgets.QApplication.instance(), 'window', None)
-    return getattr(getattr(window, 'projects', None), 'active', None) or window
+    active = getattr(getattr(window, 'projects', None), 'active', None) or window
+    tabs = getattr(getattr(active, 'ui', None), 'tabWidget', None)
+    return active if active is not None and isValid(active) and tabs is not None and isValid(tabs) else None
 
 
 def number(key, low, high, unit=''):
@@ -73,7 +77,7 @@ def toggle(key, title):
 
 def recovery_page():
     from tailor import recovery
-    widget, layout = page(TITLES[0], '定时保存独立的可编辑工程快照；不会覆盖原文件，也不会把未保存的工程标记为已保存。')
+    widget, layout = page('自动保存与恢复', '定时保存独立的可编辑工程快照；不会覆盖原文件，也不会把未保存的工程标记为已保存。')
     form = card(layout, '自动保存')
     enabled = toggle('recovery/enabled', '启用自动保存')
     interval = number('recovery/minutes', 1, 60, '分钟')
@@ -89,8 +93,7 @@ def recovery_page():
     def refresh():
         paths[:] = recovery.entries(); table.setRowCount(len(paths))
         for i, path in enumerate(paths):
-            try: name = json.loads(path.with_suffix('.json').read_text()).get('project', '恢复快照')
-            except (OSError, ValueError): name = '恢复快照'
+            name = recovery.project_title(path)
             for j, value in enumerate((name, datetime.fromtimestamp(path.stat().st_mtime).strftime('%m-%d %H:%M:%S'), f'{path.stat().st_size/1024:.0f} KB')):
                 table.setItem(i, j, QtWidgets.QTableWidgetItem(value))
         status.setText(f'找到 {len(paths)} 份快照。后台计算、导入或初始化期间自动延后。')
@@ -176,36 +179,12 @@ def undo_page():
     form = card(layout, '历史容量')
     form.addRow('记录上限', number('undo/entries', 20, 10000, '步'))
     form.addRow('内存上限', number('undo/mib', 32, 2048, 'MiB / 工作表'))
-    note = QtWidgets.QLabel('新操作时采用新上限；调低不会立即清除已有历史。超过限制时释放最早记录；单次操作超过内存上限会被拒绝，保留原数据。重开工程不恢复撤销历史。')
+    note = QtWidgets.QLabel('超过记录上限时释放最早的记录。拟合和处理结果的撤销数据可暂存到本地磁盘；其他单次超限的表格操作会保留原数据。重开工程不恢复撤销历史。')
     note.setWordWrap(True); layout.addWidget(note)
     from tailor.element_actions import data_setting
     removal = CheckButton('删除曲线时同时删除对应数据'); removal.setChecked(data_setting())
     removal.toggled.connect(lambda value: QtCore.QSettings('PhysicsPlot', 'ElementActions').setValue('delete_data', value))
     form.addRow(removal); layout.addStretch(); return widget
-
-
-class FeedbackCode(QtWidgets.QWidget):
-    """Display the supplied poster intact, without changing its aspect ratio."""
-    def __init__(self):
-        super().__init__()
-        self.setObjectName('feedbackDouyinCode')
-        self.source = QtGui.QPixmap(str(Path(__file__).parent / 'resources/feedback-douyin.jpg'))
-        self.setMinimumSize(160, 240)
-        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
-
-    def paintEvent(self, event):
-        if self.source.isNull():
-            return
-        size = self.source.size().scaled(self.size().boundedTo(QtCore.QSize(360, 540)), QtCore.Qt.KeepAspectRatio)
-        rect = QtCore.QRect(QtCore.QPoint(), size); rect.moveCenter(self.rect().center())
-        painter = QtGui.QPainter(self); painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
-        painter.drawPixmap(rect, self.source)
-
-
-def feedback_page():
-    widget, layout = page('意见反馈', '打开抖音扫一扫，联系 @CurvePlot。')
-    layout.addWidget(FeedbackCode(), 1)
-    return widget
 
 
 class AboutContent(QtWidgets.QWidget):
@@ -228,13 +207,21 @@ def about_page(settings):
     settings.icon.setObjectName('aboutIcon')
     credits = QtWidgets.QWidget(); lines = QtWidgets.QVBoxLayout(credits)
     lines.setContentsMargins(0, 0, 0, 0); lines.setSpacing(6)
-    for index, text in enumerate((f'CurvePlot · {version_label()}', '主开发者：NolinReid',
-                                  '开发协作：Codex（OpenAI）', '基于 Tailor · GPL-3.0-or-later · David Fokkema 与贡献者')):
+    for index, text in enumerate((f'Curve - 绘弦 · {version_label()}', '主开发者：NolinReid',
+                                  '开发协作：Codex、Antigravity', '基于 Tailor · GPL-3.0-or-later · David Fokkema 与贡献者')):
         label = QtWidgets.QLabel(text); label.setObjectName(f'aboutCredit{index}')
         label.setAlignment(QtCore.Qt.AlignCenter); label.setWordWrap(True)
         if index < 2:
             label.setStyleSheet('font-size:17px;')
         lines.addWidget(label)
+    website = button("访问 Curve 官网", lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(WEBSITE)))
+    website.setObjectName("aboutWebsite")
+    lines.addWidget(website, 0, QtCore.Qt.AlignHCenter)
+    feedback = QtWidgets.QLabel("意见反馈请到官网底部，通过抖音或小红书联系。")
+    feedback.setProperty("muted", True)
+    feedback.setWordWrap(True)
+    feedback.setAlignment(QtCore.Qt.AlignCenter)
+    lines.addWidget(feedback)
     layout.addWidget(AboutContent(settings.icon, credits), 1)
     return widget
 
@@ -252,41 +239,145 @@ def appearance_page():
     layout.addStretch(); return widget
 
 
+def inspector_order_page():
+    from tailor.compact_controls import toggle_button
+    from tailor.inspector_order import PAGES, groups, order_for, save_order
+
+    widget, layout = page("功能区排序", "拖动小分组调整顺序。顶部标签和每页的固定区保持原位。")
+    scopes = QtWidgets.QButtonGroup(widget)
+    table, plot = toggle_button("表格区"), toggle_button("绘图区")
+    scopes.addButton(table)
+    scopes.addButton(plot)
+    plot.setChecked(True)
+    layout.addWidget(row(table, plot))
+
+    form = card(layout, "分组顺序")
+    page_choice = QtWidgets.QComboBox()
+    page_choice.setObjectName("inspectorOrderPage")
+    form.addRow("功能页", page_choice)
+
+    listing = QtWidgets.QListWidget()
+    listing.setObjectName("inspectorGroupOrder")
+    listing.setDragDropMode(QtWidgets.QAbstractItemView.InternalMove)
+    listing.setDefaultDropAction(QtCore.Qt.MoveAction)
+    listing.setSpacing(2)
+    listing.setUniformItemSizes(True)
+    listing.setStyleSheet(
+        "QListWidget::item {padding:0 10px;border-radius:5px;}"
+        "QListWidget::item:selected {background:palette(highlight);color:palette(link);}"
+    )
+    form.addRow(listing)
+    syncing = False
+    scope = "plot"
+
+    def sync_buttons():
+        index = listing.currentRow()
+        up.setEnabled(index > 0)
+        down.setEnabled(0 <= index < listing.count() - 1)
+
+    def current_page():
+        return page_choice.currentData() or ""
+
+    def show_groups(*_):
+        nonlocal syncing
+        timer.stop()
+        name = current_page()
+        if not name:
+            return
+        syncing = True
+        try:
+            listing.clear()
+            labels = groups(scope, name)
+            for key in order_for(scope, name, defaults=True):
+                item = QtWidgets.QListWidgetItem(labels[key], listing)
+                item.setData(QtCore.Qt.UserRole, key)
+                item.setSizeHint(QtCore.QSize(0, 30))
+            listing.setFixedHeight(34 * min(listing.count(), 9) + 16)
+            listing.setCurrentRow(0)
+        finally:
+            syncing = False
+        sync_buttons()
+
+    def choose_scope(value):
+        nonlocal scope
+        scope = value
+        with QtCore.QSignalBlocker(page_choice):
+            page_choice.clear()
+            for area, title in PAGES:
+                if area == scope:
+                    page_choice.addItem(title, title)
+        show_groups()
+
+    def save():
+        if syncing:
+            return
+        save_order(scope, current_page(), [listing.item(i).data(QtCore.Qt.UserRole)
+                                          for i in range(listing.count())])
+        sync_buttons()
+
+    def move(offset):
+        index = listing.currentRow()
+        new = index + offset
+        if index < 0 or not 0 <= new < listing.count():
+            return
+        listing.insertItem(new, listing.takeItem(index))
+        listing.setCurrentRow(new)
+        save()
+
+    def reset():
+        save_order(scope, current_page())
+        show_groups()
+
+    up = button("上移", lambda: move(-1))
+    down = button("下移", lambda: move(1))
+    form.addRow(row(up, down, button("恢复当前页默认顺序", reset)))
+    listing.currentRowChanged.connect(sync_buttons)
+    # Internal Qt drops can insert/remove list items instead of moving a model
+    # row. Save after the native drop has completed both changes.
+    timer = QtCore.QTimer(listing)
+    timer.setSingleShot(True)
+    timer.timeout.connect(save)
+
+    def schedule_save(*_):
+        if not syncing:
+            timer.start(0)
+
+    for signal in (listing.model().rowsMoved, listing.model().rowsInserted, listing.model().rowsRemoved):
+        signal.connect(schedule_save)
+    page_choice.currentIndexChanged.connect(show_groups)
+    table.clicked.connect(lambda: choose_scope("table"))
+    plot.clicked.connect(lambda: choose_scope("plot"))
+    choose_scope("plot")
+    layout.addStretch()
+    return widget
+
+
 def open_folder(path):
     path.mkdir(parents=True, exist_ok=True)
     QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(path)))
 
 
-def diagnostics_page():
-    from tailor.crash_diagnostics import log_folder
-    widget, layout = page('本地诊断日志', '日志保留在本机，不自动上传。崩溃堆栈可能包含本机文件路径或异常消息；分享前请查看内容。')
-    form = card(layout, '本地日志')
-    path = QtWidgets.QLineEdit(str(log_folder())); path.setReadOnly(True); form.addRow('日志目录', path)
-    listing = QtWidgets.QListWidget(); listing.setMinimumHeight(140); layout.addWidget(listing)
-    def refresh():
-        listing.clear()
-        for item in sorted(log_folder().glob('*')) if log_folder().exists() else []:
-            if item.is_file():
-                entry = QtWidgets.QListWidgetItem(f'{item.name}  ·  {item.stat().st_size/1024:.0f} KB'); entry.setData(QtCore.Qt.UserRole, str(item)); listing.addItem(entry)
-    def view():
-        entry = listing.currentItem()
-        if entry:
-            dialog = QtWidgets.QDialog(widget); dialog.setWindowTitle('本地诊断日志'); dialog.resize(750, 500)
-            box = QtWidgets.QVBoxLayout(dialog); text = QtWidgets.QPlainTextEdit(); text.setReadOnly(True)
-            try:
-                with Path(entry.data(QtCore.Qt.UserRole)).open('rb') as stream:
-                    stream.seek(max(0, Path(entry.data(QtCore.Qt.UserRole)).stat().st_size - 256*1024)); content = stream.read().decode('utf-8', errors='replace')
-                text.setPlainText(content)
-            except OSError as error: text.setPlainText(str(error))
-            box.addWidget(text); box.addWidget(button('关闭', dialog.accept)); dialog.exec()
-    form.addRow(row(button('打开日志目录', lambda: open_folder(log_folder())), button('复制目录', lambda: QtWidgets.QApplication.clipboard().setText(str(log_folder())))))
-    layout.addWidget(row(button('刷新列表', refresh), button('查看选中日志', view)))
-    note = QtWidgets.QLabel('navigation.jsonl记录界面导航，不记录表格和图片内容；faults.log记录Python/原生异常堆栈。较大日志仅预览末尾256KB。')
-    note.setWordWrap(True); layout.addWidget(note); layout.addStretch(); refresh(); widget.refresh = refresh
-    return widget
-
-
 def build_pages(settings):
     from tailor.graph_defaults import DefaultsPage
+    from tailor.drawing_template_page import TemplateGallery
+    from tailor.windows_package import has_ai_access
+
     settings.defaults_page = DefaultsPage()
-    return [recovery_page(), locations_page(), performance_page(), appearance_page(), settings.defaults_page, export_page(), undo_page(), feedback_page(), diagnostics_page(), about_page(settings)]
+    pages = {}
+    if has_ai_access():
+        from tailor.ai_access_page import ai_access_page
+
+        pages['AI 接入'] = ai_access_page()
+    pages.update({
+        '绘图模板': TemplateGallery(),
+        '自动保存与恢复': recovery_page(),
+        '保存位置': locations_page(),
+        '性能选项': performance_page(),
+        '界面外观': appearance_page(),
+        '功能区排序': inspector_order_page(),
+        '默认格式': settings.defaults_page,
+        '默认导出参数': export_page(),
+        '撤销容量': undo_page(),
+    })
+    pages['关于'] = about_page(settings)
+    return pages

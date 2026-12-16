@@ -92,7 +92,17 @@ def apply_delta(doc,old,new,axis,axis_scope,curve_scope):
     p=doc.presentation
     if axis_scope:
         cfg=difference(old['presentation']['axes'][axis],new['presentation']['axes'][axis])
-        p.axes[axis].update(cfg)
+        from tailor.axis_display import hide_ticks
+
+        target = p.axes[axis]
+        if cfg.get('line_visible') is False:
+            target['title_visible'] = False
+            hide_ticks(target)
+        elif cfg.get('ticks_visible') is False:
+            hide_ticks(target)
+        if cfg.get('line_visible') is False or cfg.get('ticks_visible') is False:
+            cfg.pop('saved_tick_lengths', None)
+        target.update(cfg)
         oldholder=old['presentation'] if axis in {'top','right'} else old['model']
         newholder=new['presentation'] if axis in {'top','right'} else new['model']
         holder=p if axis in {'top','right'} else doc.model

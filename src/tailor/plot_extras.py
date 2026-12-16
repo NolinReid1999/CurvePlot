@@ -4,16 +4,19 @@ The ROI/ViewBox geometry follows pyqtgraph's ROI and MultiplePlotAxes examples
 (MIT). Uncertainty uses lmfit ModelResult.eval_uncertainty, not a new fitter.
 """
 
+from copy import deepcopy
+
 import numpy as np
 import pyqtgraph as pg
 from PySide6 import QtCore, QtWidgets
-from scipy.stats import t
 
 from tailor.compact_controls import preference_button, toggle_button
 from tailor.graph_controls import row
 
 
 def fit_bands(model, fit, x, level, record=None):
+    from scipy.stats import t
+
     from tailor.fit_results import fit_frame
 
     frame = fit_frame(model) if record is None else None
@@ -148,10 +151,14 @@ class PlotExtras(QtCore.QObject):
         self.loading = False
         self._restoring = True
         if hasattr(self, "range_roi") and self.cfg.get("inset", {}).get("range"):
-            a, b, c, d = self.cfg["inset"]["range"]
-            with QtCore.QSignalBlocker(self.range_roi):
-                self.range_roi.setPos([a, b])
-                pg.ROI.setSize(self.range_roi,[c - a, d - b])
+            box, _, _ = self.inset_source()
+            if box is not self.range_box:
+                self.range_box.sigRangeChanged.disconnect(self.live_range)
+                self.range_box.removeItem(self.range_roi)
+                box.addItem(self.range_roi, ignoreBounds=True)
+                box.sigRangeChanged.connect(self.live_range)
+                self.range_box = box
+            self.set_inset_region(self.cfg["inset"]["range"])
         self.change_inset()
         self._restoring = False
         self.refresh()
@@ -322,6 +329,11 @@ class PlotExtras(QtCore.QObject):
         self.layout_roi.sigRegionChangeStarted.connect(self.start_geometry)
         self.range_roi.sigRegionChanged.connect(self.live_range)
         self.range_box.sigRangeChanged.connect(self.live_range)
+        if self.plot.presentation.multi:
+            presentation = self.plot.presentation
+            self._related_range_boxes = (box, presentation.top_box, presentation.right_box)
+            for related in self._related_range_boxes:
+                related.sigRangeChanged.connect(self.sync_related_range)
         self.layout_roi.sigRegionChanged.connect(self.queue_position)
         self.range_roi.sigRegionChangeFinished.connect(self.range_changed)
         self.layout_roi.sigRegionChangeFinished.connect(self.layout_changed)
@@ -498,6 +510,42 @@ class PlotExtras(QtCore.QObject):
         if not self.range_timer.isActive():
             self.range_timer.start()
 
+    def sync_related_range(self, box, *_):
+        if box is not self.range_box:
+            self.live_range()
+
+    def set_inset_region(self, bounds):
+        left, bottom, right, top = bounds
+        with QtCore.QSignalBlocker(self.range_roi):
+            self.range_roi.setPos([left, bottom])
+            pg.ROI.setSize(self.range_roi, [right - left, top - bottom])
+        self.cfg["inset"]["range"] = list(bounds)
+
+    @staticmethod
+    def inset_axis(doc, key):
+        box = doc.ui.plot_widget.getViewBox()
+        if doc.presentation.multi:
+            if key == "top":
+                box = doc.presentation.top_box
+            elif key == "right":
+                box = doc.presentation.right_box
+        return box, 0 if key in {"x", "top"} else 1
+
+    def map_parent_axis(self, values, source, target):
+        if source == target:
+            return np.asarray(values)
+        source_box, dimension = self.inset_axis(self.plot, source)
+        target_box, _ = self.inset_axis(self.plot, target)
+        low, high = source_box.viewRange()[dimension]
+        start, stop = target_box.viewRange()[dimension]
+        if high <= low:
+            return np.asarray([np.nan, np.nan])
+        fraction = (np.asarray(values) - low) / (high - low)
+        inverted = "xInverted" if dimension == 0 else "yInverted"
+        if source_box.state[inverted] != target_box.state[inverted]:
+            fraction = 1 - fraction
+        return np.sort(start + fraction * (stop - start))
+
     def apply_inset_range(self):
         if not hasattr(self, "inset"):
             return
@@ -514,28 +562,33 @@ class PlotExtras(QtCore.QObject):
         from tailor.graph_presentation import display, physical
 
         _, xkey, ykey = self.inset_source()
-        converted = [
-            display(
-                physical(values, self.plot.presentation.axes[source]),
-                self.inset_doc.presentation.axes[target],
-            )
-            for values, source, target in (
-                ((p.x(), p.x() + s.x()), xkey, "x"),
-                ((p.y(), p.y() + s.y()), ykey, "y"),
-            )
-        ]
-        if not all(np.isfinite(v).all() for v in converted):
+        axes = {"x": ((p.x(), p.x() + s.x()), xkey),
+                "y": ((p.y(), p.y() + s.y()), ykey)}
+        doc = self.inset_doc
+        if doc.presentation.multi:
+            axes.update(top=axes["x"], right=axes["y"])
+        converted = {}
+        for target, (values, source) in axes.items():
+            parent_axis = target if doc.presentation.multi else source
+            mapped = self.map_parent_axis(values, source, parent_axis)
+            interval = display(physical(mapped, self.plot.presentation.axes[parent_axis]),
+                               doc.presentation.axes[target])
+            if np.isfinite(interval).all() and interval[0] < interval[1]:
+                converted[target] = interval
+        if "x" not in converted or "y" not in converted:
             return
         previous=getattr(self,'_setting_range',False)
         self._setting_range = True
         try:
-            self.inset.setRange(xRange=converted[0], yRange=converted[1], padding=0)
-            # X may already be unchanged when a circular ROI adjusts only Y.
-            # MultiPlot remembers ranges on sigXRangeChanged, so update both
-            # caches explicitly before its deferred inspector/source redraw.
-            if self.inset_doc.presentation.multi:
-                self.inset_doc._remembered_x_range = list(converted[0])
-                self.inset_doc._remembered_y_range = list(converted[1])
+            self.inset.setRange(xRange=converted["x"], yRange=converted["y"], padding=0)
+            if doc.presentation.multi:
+                if "top" in converted:
+                    doc.presentation.top_box.setXRange(*converted["top"], padding=0)
+                if "right" in converted:
+                    doc.presentation.right_box.setYRange(*converted["right"], padding=0)
+                    doc._remembered_right_range = tuple(converted["right"])
+                doc._remembered_x_range = tuple(converted["x"])
+                doc._remembered_y_range = tuple(converted["y"])
         finally:
             self._setting_range = previous
         self.cfg["inset"]["range"] = [p.x(), p.y(), p.x() + s.x(), p.y() + s.y()]
@@ -555,11 +608,15 @@ class PlotExtras(QtCore.QObject):
             cfg["curve_style"] = doc.curve_style.to_dict()
             cfg["x_label"] = doc.model.x_label
             cfg["y_label"] = doc.model.y_label
+            if hasattr(doc, 'annotations'):
+                cfg['annotations'] = deepcopy(doc.annotations.records)
 
     def sync_inset_curves(self):
         """Follow source styling without rebuilding data on ROI mouse moves."""
         import copy
         from dataclasses import replace
+
+        from tailor.element_actions import apply_inset_curve_visibility
 
         parent, doc = self.plot, self.inset_doc
         curve_keys = set(parent.curve_style.to_dict()) - {
@@ -590,6 +647,8 @@ class PlotExtras(QtCore.QObject):
                 doc.model._plots[source] = copy.deepcopy(info)
         else:
             if previous[0] != style:
+                if 'data' in doc.presentation.extra_settings.get('inset_curve_visibility', {}):
+                    style = {**style, 'visible': doc.curve_style.visible}
                 doc.apply_curve_style(replace(doc.curve_style, **style), dirty=False)
             if len(previous)<4 or previous[3]!=columns:
                 dm=parent.data_sheet.model.data_model
@@ -601,6 +660,7 @@ class PlotExtras(QtCore.QObject):
                 if key.startswith("annotation:")
             } | copy.deepcopy(overrides)
         if parent.presentation.multi:
+            apply_inset_curve_visibility(doc)
             doc.draw_plot()
         else:
             doc.update_model_curves()
@@ -781,6 +841,8 @@ class PlotExtras(QtCore.QObject):
         if hasattr(self, "inset"):
             from tailor.curve_controls import dispose_graph
 
+            for box in getattr(self, "_related_range_boxes", ()):
+                box.sigRangeChanged.disconnect(self.sync_related_range)
             dispose_graph(self.inset_doc)
             self.inset_doc.deleteLater()
             self.range_box.sigRangeChanged.disconnect(self.live_range)
