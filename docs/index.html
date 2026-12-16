@@ -1,112 +1,620 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="color-scheme" content="light" />
-<meta name="supported-color-schemes" content="light" />
-<meta name="darkreader-lock" />
-<title>Curve — Scientific plotting, simplified.</title>
-<meta name="description" content="Curve 科研绘图与数据分析。AI 对话绘图、曲线拟合、数据处理及高级图表定制。" />
-<style>
-:root{color-scheme:light;color-scheme:light only;--bg:#f8fafc;--surface:#fff;--ink:#1d2838;--sub:#6b7b8e;--line:#e4e9ef;--blue:#226db1;--blue-dim:#eaf3fd;--shadow:0 20px 65px rgba(35,61,88,.085);--r:18px}
-*{box-sizing:border-box}html{scroll-behavior:smooth;color-scheme:light;color-scheme:light only;background:#f8fafc;color:#1d2838}body{margin:0;background:#f8fafc;color:#1d2838;font-family:Inter,-apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}button{font:inherit;color:inherit;background:transparent;cursor:pointer;-webkit-appearance:none;appearance:none}button:focus-visible,a:focus-visible{outline:3px solid #a6cdf4;outline-offset:3px}a{text-decoration:none;color:inherit}img{display:block;max-width:100%}
-body::before{content:"";position:absolute;z-index:-1;top:0;left:0;width:100%;height:880px;background:radial-gradient(ellipse 35% 45% at 10% 20%,#ecf4ff 0%,transparent 100%),radial-gradient(ellipse 32% 35% at 90% 5%,#f0f6fd 0%,transparent 100%);pointer-events:none}
-.container{width:min(1280px,calc(100% - 88px));margin-inline:auto}.brand{display:inline-flex;align-items:center;gap:11px;font-weight:750;letter-spacing:-.035em;font-size:21px}
-.side-dots{position:fixed;right:24px;top:50%;transform:translateY(-50%);z-index:80;display:flex;flex-direction:column;align-items:flex-end;gap:10px;padding:12px 8px;border-radius:16px}
-.side-dot-item{display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:4px 6px;cursor:pointer;outline:none}
-.dot-label{opacity:0;transform:translateX(8px) scale(.96);transform-origin:right center;pointer-events:none;background:rgba(255,255,255,.94);border:1px solid #e1e9f1;box-shadow:0 6px 18px rgba(35,61,88,.08);backdrop-filter:blur(10px);color:#5d6d7f;font-size:12px;font-weight:600;padding:5px 12px;border-radius:9px;white-space:nowrap;transition:opacity .22s ease,transform .22s cubic-bezier(.22,1,.36,1),background .2s,color .2s,border-color .2s,box-shadow .2s}
-.dot-node{width:10px;height:10px;border-radius:50%;background:#cbd5e1;border:2px solid rgba(255,255,255,.9);box-shadow:0 2px 6px rgba(35,61,88,.12);flex-shrink:0;transition:transform .22s cubic-bezier(.22,1,.36,1),background .2s,border-color .2s,box-shadow .2s}
-.side-dot-item.active .dot-node{background:var(--blue);border-color:#fff;box-shadow:0 0 0 4px rgba(34,109,177,.18);transform:scale(1.18)}
-.side-dot-item.active .dot-label{color:var(--blue);border-color:#c6ddf5;font-weight:680}
-.side-dots:hover .dot-label,.side-dots:focus-within .dot-label{opacity:1;transform:translateX(0) scale(1)}
-.side-dot-item:hover .dot-node,.side-dot-item:focus-visible .dot-node{background:var(--blue);border-color:#fff;box-shadow:0 0 0 6px rgba(34,109,177,.22);transform:scale(1.5)}
-.side-dot-item:hover .dot-label,.side-dot-item:focus-visible .dot-label{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:700;box-shadow:0 8px 22px rgba(34,109,177,.26);transform:translateX(0) scale(1.12)}
-section{scroll-margin-top:0}.hero{min-height:100vh;position:relative;padding:clamp(48px,6vh,88px) 0 0;display:flex;flex-direction:column;justify-content:space-between;gap:clamp(24px,3vh,42px);overflow:hidden}.hero-grid{display:grid;grid-template-columns:46% 54%;align-items:center;gap:28px;margin-block:auto}.hero-left{padding:8px 0}.hero-brand{display:inline-flex;align-items:center;gap:16px}.hero-app-icon{width:72px;height:72px;border-radius:18px;object-fit:cover;box-shadow:0 12px 28px rgba(34,109,177,.15);border:1px solid #dce8f5;background:#fff}.hero-title-row{display:inline-flex;align-items:baseline;gap:20px}.hero-app-name{font-size:clamp(36px,3.4vw,44px);font-weight:780;letter-spacing:-.04em;color:var(--ink);line-height:1}.hero-app-ver{font-size:clamp(21px,1.9vw,26px);font-weight:700;letter-spacing:-.02em;color:var(--blue);line-height:1}.hero h1{font-size:clamp(36px,3.6vw,52px);line-height:1.22;margin:44px 0 0;font-weight:750;letter-spacing:-.045em}.hero h1 em{color:var(--blue);font-style:normal}.cta{display:flex;gap:11px;margin-top:52px;flex-wrap:wrap}.btn{border-radius:11px;padding:12px 13px;font-weight:680;font-size:13px;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:transform .2s,box-shadow .2s,background .2s;white-space:nowrap}.btn:hover{transform:translateY(-2px)}.btn-main{color:#fff;background:#226db1;border:1px solid #226db1;box-shadow:0 8px 21px rgba(34,109,177,.16)}.btn-ghost{color:#244567;background:#fff;border:1px solid #d9e3ee}.dl-group{position:relative;display:inline-flex;align-items:center;gap:11px}.dl-wrap{position:static;display:inline-flex}.dl-wrap.open .dl-trigger{background:#eaf3fd;color:#1b5e9e;border-color:#226db1;box-shadow:0 6px 18px rgba(34,109,177,.18);transform:translateY(-1px)}.dl-menu{position:absolute;top:calc(100% + 8px);left:0;right:0;width:100%;background:#fff;border:1px solid #d9e3ee;border-radius:12px;box-shadow:0 16px 38px rgba(33,61,93,.14);padding:6px;display:flex;flex-direction:column;gap:4px;z-index:60;opacity:0;pointer-events:none;transform:translateY(-6px);transition:opacity .16s ease,transform .16s cubic-bezier(.22,1,.36,1)}.dl-wrap.open .dl-menu{opacity:1;pointer-events:auto;transform:translateY(0)}.dl-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 10px;border-radius:8px;font-size:12.5px;font-weight:650;color:#1d2838;white-space:nowrap;transition:background .15s,color .15s}.dl-item:hover,.dl-item:focus-visible{background:#eaf3fd;color:var(--blue)}.dl-item small{font-size:11px;font-weight:500;color:#7a8a9a;white-space:nowrap}.dl-item:hover small{color:#467eb5}
-.featurepanel{position:relative;height:268px}.feature-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:13px;height:100%}.feature-card{background:rgba(255,255,255,.89);border:1px solid #e1e9f1;box-shadow:0 6px 24px rgba(33,61,93,.025);border-radius:17px;padding:18px 20px;text-align:left;transition:transform .25s,border-color .25s,box-shadow .25s;position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:center}.feature-card:hover{transform:translateY(-4px);border-color:#b8d3ee;box-shadow:0 16px 37px rgba(35,78,115,.07)}.feature-head{display:flex;align-items:center;gap:12px;padding-right:22px}.feature-card strong{display:block;font-size:19px;font-weight:800;letter-spacing:-.025em;line-height:1.3;color:var(--ink)}.feature-card small{color:#7c8b9c;font-size:13px;line-height:1.65;display:block;margin-top:9px}.feature-icon{border-radius:10px;width:36px;height:36px;flex-shrink:0;display:grid;place-items:center;background:#edf5ff;color:#3b78b7}.feature-icon svg{width:20px;height:20px}.feature-plus{position:absolute;right:19px;top:16px;color:#b1bdca;font-size:20px;font-weight:350}.feature-detail{position:absolute;inset:0;background:#fff;border:1px solid #c8ddf0;box-shadow:0 18px 50px rgba(29,74,113,.09);border-radius:18px;z-index:3;opacity:0;pointer-events:none;transform:scale(.985);transition:opacity .22s,transform .22s;padding:20px 24px}.feature-detail.open{opacity:1;pointer-events:auto;transform:scale(1)}.detail-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.detail-title{font-size:20px;letter-spacing:-.02em;font-weight:720}.detail-close{background:#f4f7fb;color:#637486;border:1px solid #e4eaf0;border-radius:9px;width:32px;height:32px;font-size:18px}.detail-desc{font-size:12.5px;color:#7a8a9a;margin:10px 0 14px;line-height:1.6}.detail-items{display:grid;grid-template-columns:1fr 1fr;gap:8px}.detail-item{display:flex;align-items:center;gap:9px;border:1px solid #e9edf3;background:#fbfcff;border-radius:9px;padding:9px 11px;color:#39526d;font-size:12px;font-weight:550}.detail-item:before{content:'✓';color:var(--blue);font-size:13px}
-.hero-bottom{display:flex;flex-direction:column;align-items:center;gap:14px;width:100%}.scroll-cue{display:inline-flex;align-items:center;gap:9px;font-size:15px;font-weight:650;letter-spacing:.03em;color:#6e849c;white-space:nowrap;transition:color .2s}.scroll-cue:hover{color:var(--blue)}.scroll-cue svg{width:18px;height:18px;animation:cueFloat 1.8s ease-in-out infinite}@keyframes cueFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(3px)}}.hero-peek{position:relative;width:min(1120px,90vw);height:224px;padding:18px 28px 0;overflow:hidden;background:transparent}.hero-peek img{width:100%;height:auto;filter:drop-shadow(0 16px 36px rgba(34,59,90,.20))}.hero-peek:after{content:"";position:absolute;inset:0;background:linear-gradient(to bottom,transparent 24%,rgba(248,250,252,.28) 74%,var(--bg) 100%);pointer-events:none}
-.section-head{text-align:center;margin:0 auto 30px;max-width:720px}.section-label{font-size:11px;font-weight:750;color:#467eb5;letter-spacing:.16em;text-transform:uppercase}.section-head h2{font-size:clamp(29px,3.3vw,43px);line-height:1.33;margin:0 0 11px;letter-spacing:-.05em;font-weight:750}.section-head .section-label+h2{margin-top:12px}.section-head p{color:#7d8d9d;line-height:1.8;font-size:14px;margin:0}.app-section{min-height:100vh;padding:clamp(72px,8vh,112px) 0;background:var(--bg);display:flex;align-items:center}.app-mockup{container-type:inline-size;color-scheme:light;forced-color-adjust:none;position:relative;width:100%;border-radius:16px;overflow:hidden;border:1px solid #dbe4ee;box-shadow:var(--shadow);background:#fff}.mockup-base{width:100%;height:auto;display:block}.mockup-tabs{position:absolute;inset:0;pointer-events:none;z-index:2}.mockup-tab{pointer-events:auto;position:absolute;top:7.05%;height:3.95%;border-radius:.55cqw;border:max(1px,.12cqw) solid transparent;background:transparent;cursor:pointer;outline:none;transition:background .15s,border-color .15s,box-shadow .15s}.mockup-tab[data-panel="0"]{left:74.24%;width:3.50%}.mockup-tab[data-panel="1"]{left:77.99%;width:4.40%}.mockup-tab[data-panel="2"]{left:82.67%;width:3.50%}.mockup-tab[data-panel="3"]{left:86.90%;width:3.50%}.mockup-tab[data-panel="4"]{left:91.08%;width:3.50%}.mockup-tab[data-panel="5"]{left:95.20%;width:3.50%}.mockup-tab.active,.mockup-tab:hover,.mockup-tab:focus-visible{background:rgba(29,104,193,.14);border-color:rgba(29,104,193,.72);box-shadow:0 0 0 max(2px,.2cqw) rgba(29,104,193,.12)}.mockup-doc-tab{position:absolute;top:3.55%;height:3.05%;border-radius:.55cqw;background:transparent;border:max(1px,.12cqw) solid transparent;cursor:pointer;z-index:3;transition:background .16s,border-color .16s,box-shadow .16s;outline:none}.mockup-doc-tab.tab-damping{left:19.25%;width:10.95%}.mockup-doc-tab.tab-double{left:30.78%;width:9.4%}.mockup-doc-tab.active,.mockup-doc-tab:hover,.mockup-doc-tab:focus-visible{background:rgba(234,138,46,.16);border-color:rgba(224,126,36,.72);box-shadow:0 0 0 max(2px,.22cqw) rgba(234,138,46,.14)}.mockup-canvas{position:absolute;left:.5%;top:6.9%;width:68.5%;height:92.4%;padding:4.5% 5.5%;background:#fff;overflow:hidden;z-index:1;display:flex;align-items:center;justify-content:center}.mockup-canvas img{width:100%;height:100%;object-fit:contain;object-position:center;display:block}.mockup-panel{position:absolute;left:73.7%;top:11.1%;width:25.0%;height:88.3%;background:#f6f8fb;overflow:hidden;z-index:1}.mockup-panel img{width:100%;height:100%;object-fit:contain;object-position:top center;display:block}
-.ai-section{min-height:100vh;display:flex;align-items:center;padding:clamp(72px,8vh,112px) 0;background:#eef4fa;border-top:1px solid #e7eef6;border-bottom:1px solid #e7eef6}.ai-grid{display:grid;grid-template-columns:36% 64%;gap:36px;align-items:center}.ai-copy h2{font-size:clamp(33px,3.6vw,49px);line-height:1.26;margin:0 0 18px;letter-spacing:-.05em}.ai-copy p{line-height:1.9;color:#6c8298;font-size:14px;margin:0 0 22px}.ai-lead{padding:0 0 18px;color:#3c536c;font-size:18px;font-weight:680;line-height:1.45}.ai-step{display:flex;align-items:center;gap:16px;border-top:1px solid #dce7f1;padding:18px 0;color:#3c536c;font-size:18px;font-weight:680;line-height:1.45}.ai-step span{font-size:16px;color:var(--blue);font-weight:800;min-width:26px}.ai-player{border-radius:17px;overflow:hidden;background:white;padding:11px;border:1px solid #dce6ee;box-shadow:0 23px 60px rgba(36,74,117,.10)}.ai-player video{display:block;width:100%;height:auto;aspect-ratio:16/9;background:#fff;border-radius:9px;object-fit:contain}
-.gallery-section{min-height:100vh;display:flex;align-items:center;padding:clamp(72px,8vh,116px) 0;background:var(--bg)}.gallery-stage{position:relative}.gallery-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:17px}.work-card{padding:0;background:#fff;border:1px solid #e1e7ed;border-radius:13px;overflow:hidden;text-align:left;transition:box-shadow .22s,transform .22s;min-width:0}.work-card:hover{box-shadow:0 14px 32px rgba(31,57,83,.11);transform:translateY(-3px)}.work-image{aspect-ratio:1.46;overflow:hidden;background:#fff}.work-image img{width:100%;height:100%;object-fit:contain;transition:transform .35s}.work-card:hover .work-image img{transform:scale(1.07)}.work-name{display:flex;align-items:center;justify-content:space-between;padding:14px 15px;font-size:12px;font-weight:650;color:#41566e}.work-name span:last-child{color:#9babbb;font-size:17px;font-weight:400}
-.gallery-expand{position:absolute;inset:0;z-index:20;background:#fff;border:1px solid #d4dee8;border-radius:16px;box-shadow:0 22px 60px rgba(31,57,83,.14);padding:24px 28px 20px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;opacity:0;pointer-events:none;transform:scale(.97);transition:opacity .22s ease,transform .22s cubic-bezier(.22,1,.36,1)}.gallery-expand.open{opacity:1;pointer-events:auto;transform:scale(1)}.gallery-expand img{width:100%;flex:1;min-height:0;object-fit:contain;border-radius:10px;background:#fff}.expand-title{font-size:15px;font-weight:680;color:var(--ink);text-align:center}.expand-close{position:absolute;top:16px;right:18px;width:38px;height:38px;border-radius:10px;border:1px solid #dce5ee;background:#f4f7fb;color:#52657a;font-size:22px;display:grid;place-items:center;transition:background .18s,color .18s}.expand-close:hover{background:#eaf3fd;color:var(--blue)}
-.footer{background:#fff;border-top:1px solid #e4eaf1;padding:26px 0}.footer-grid{display:grid;grid-template-columns:1.15fr 1.45fr 1.1fr .75fr;gap:32px;align-items:center}.footer .brand{font-size:20px;gap:10px}.footer-app-icon{width:34px;height:34px;border-radius:9px;object-fit:cover;border:1px solid #dce8f5;box-shadow:0 4px 12px rgba(34,109,177,.12)}.foot-slogan{margin:10px 0 0;color:#5d6f82;font-size:13px;line-height:1.6}.foot-copy{margin:6px 0 0;color:#98a6b5;font-size:11px}.foot-title{font-size:12px;font-weight:750;color:#33465b;margin-bottom:8px;letter-spacing:.02em}.foot-meta{display:flex;flex-direction:column;gap:5px;color:#6c7e92;font-size:12px;line-height:1.6}.qr-group{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.qr-card{display:flex;flex-direction:column;align-items:center;gap:4px;background:#f8fafc;border:1px solid #e3eaf2;border-radius:10px;padding:6px}.qr-card img{width:74px;height:74px;object-fit:cover;border-radius:6px;background:#fff}.qr-card span{font-size:11px;font-weight:600;color:#55687d}.footlinks{display:flex;flex-direction:column;gap:8px;color:#6c7e92;font-size:12.5px;align-items:flex-start}.footlinks a{transition:color .18s}.footlinks a:hover{color:var(--blue)}
-.toast{position:fixed;bottom:26px;left:50%;transform:translate(-50%,30px);opacity:0;pointer-events:none;background:#22384d;color:white;border-radius:11px;box-shadow:0 16px 36px rgba(0,0,0,.17);padding:13px 20px;font-size:12px;z-index:300;transition:opacity .25s,transform .25s}.toast.show{opacity:1;transform:translate(-50%,0)}
-@media(max-width:950px){.container{width:min(100% - 40px,1220px)}.hero{min-height:auto;padding-top:78px}.hero-grid{grid-template-columns:1fr;gap:32px}.hero-left{max-width:750px;padding:0}.featurepanel{margin-top:0}.hero-peek{height:190px}.app-section{min-height:auto;padding:96px 0}.ai-grid{grid-template-columns:1fr;gap:35px}.gallery-section{min-height:auto;padding:96px 0}.gallery-grid{grid-template-columns:repeat(3,1fr)}.side-dots{right:14px}.footer-grid{grid-template-columns:1fr 1fr;gap:28px}}
-@media(max-width:620px){.container{width:calc(100% - 32px)}.side-dots{right:6px;padding:6px 2px;gap:8px}.dot-label{font-size:11px;padding:4px 9px}.hero{padding-top:56px;gap:28px}.hero-app-icon{width:56px;height:56px;border-radius:14px}.hero-title-row{gap:14px}.hero-app-name{font-size:32px}.hero-app-ver{font-size:18px}.hero h1{font-size:34px}.featurepanel{height:auto;min-height:240px}.feature-card{padding:14px}.feature-head{gap:9px;padding-right:18px}.feature-card strong{font-size:15.5px;font-weight:780}.feature-card small{font-size:11.5px;margin-top:7px}.feature-icon{width:30px;height:30px}.feature-detail{padding:18px 14px;overflow-y:auto}.detail-title{font-size:17px}.detail-items{gap:7px}.detail-item{padding:8px 6px;font-size:10px}.scroll-cue{font-size:13px}.hero-peek{width:96vw;height:auto;max-height:145px;padding:10px 8px 0}.app-section{padding:72px 0}.app-mockup{border-radius:10px}.gallery-section{padding:80px 0}.gallery-grid{grid-template-columns:repeat(2,1fr);gap:11px}.work-name{padding:10px;font-size:11px}.gallery-expand{padding:16px 14px}.expand-close{top:10px;right:10px;width:32px;height:32px;font-size:18px}.ai-section{min-height:auto;padding:72px 0}.ai-copy h2{font-size:34px}.ai-lead{font-size:15px;padding:0 0 14px}.ai-step{font-size:15px;padding:14px 0;gap:12px}.ai-step span{font-size:14px;min-width:22px}.footer-grid{grid-template-columns:1fr;gap:24px}}
-@media(prefers-color-scheme:dark){html,body{background:#f8fafc!important;color:#1d2838!important}.app-mockup,.mockup-canvas{background:#fff!important}.mockup-tabs{background:transparent!important}.mockup-tab{background:transparent!important}.mockup-tab.active{background:rgba(29,104,193,.14)!important;border-color:rgba(29,104,193,.72)!important}.mockup-panel{background:#f6f8fb!important}.btn-ghost,.dl-menu,.feature-card,.work-card,.gallery-expand,.footer{background:#fff!important}.dl-wrap.open .dl-trigger{background:#eaf3fd!important;color:#1b5e9e!important;border-color:#226db1!important}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{transition:none!important;animation:none!important}}
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Curve — 绘弦 · Scientific plotting, simplified.</title>
+  <meta name="description" content="Curve（绘弦）科研绘图与数据分析工作台。AI 对话绘图、曲线拟合、数据处理及高级图表定制。" />
+  <link rel="icon" type="image/png" href="./assets/app-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("curve-web-theme");
+        if (saved === "dark" || saved === "light") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+      } catch (_) {}
+    })();
+  </script>
 </head>
 <body>
-<nav class="side-dots" id="side-dots" aria-label="页面章节导航"><a class="side-dot-item active" href="#features" data-target="features" aria-label="功能概览"><span class="dot-label">功能概览</span><span class="dot-node"></span></a><a class="side-dot-item" href="#app" data-target="app" aria-label="软件界面"><span class="dot-label">软件界面</span><span class="dot-node"></span></a><a class="side-dot-item" href="#ai" data-target="ai" aria-label="AI 绘图"><span class="dot-label">AI 绘图</span><span class="dot-node"></span></a><a class="side-dot-item" href="#gallery" data-target="gallery" aria-label="作品展示"><span class="dot-label">作品展示</span><span class="dot-node"></span></a></nav>
-<main id="top">
-<section class="hero" id="features"><div class="container hero-grid"><div class="hero-left">
-<div class="hero-brand"><img class="hero-app-icon" src="图标.png" alt="Curve 图标" /><span class="hero-title-row"><span class="hero-app-name">Curve - 绘弦</span><span class="hero-app-ver">V2.2</span></span></div>
-<h1>让科研绘图<br/><em>更自由，更简单。</em></h1>
-<div class="cta"><div class="dl-group"><div class="dl-wrap"><button type="button" class="btn btn-main dl-trigger" aria-label="下载 macOS 版" aria-expanded="false" aria-haspopup="menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v3h16v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>下载<svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"/></svg>▾</button><div class="dl-menu" role="menu" aria-label="macOS 下载渠道"><a class="dl-item" role="menuitem" href="https://github.com/NolinReid1999/CurvePlot/releases/latest" target="_blank" rel="noopener noreferrer"><span>GitHub Releases</span><small>官方发布页</small></a><a class="dl-item" role="menuitem" href="https://pan.quark.cn/s/ebe9094b2cdc" target="_blank" rel="noopener noreferrer"><span>夸克网盘</span><small>国内高速下载</small></a><a class="dl-item" role="menuitem" href="https://1825019863.share.123pan.cn/123pan/xdR2jv-dKPxA" target="_blank" rel="noopener noreferrer"><span>123 云盘</span><small>备用高速下载</small></a></div></div><div class="dl-wrap"><button type="button" class="btn btn-main dl-trigger" aria-label="下载 Windows 版" aria-expanded="false" aria-haspopup="menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v3h16v-3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>下载<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 3h8.5v8.5H3V3zm9.5 0H21v8.5h-8.5V3zM3 12.5h8.5V21H3v-8.5zm9.5 0H21V21h-8.5v-8.5z"/></svg>▾</button><div class="dl-menu" role="menu" aria-label="Windows 下载渠道"><a class="dl-item" role="menuitem" href="https://apps.microsoft.com/detail/9N61QQCWCN94" target="_blank" rel="noopener noreferrer"><span>Microsoft Store</span><small>微软商店</small></a><a class="dl-item" role="menuitem" href="https://github.com/NolinReid1999/CurvePlot/releases/latest" target="_blank" rel="noopener noreferrer"><span>GitHub Releases</span><small>官方发布页</small></a><a class="dl-item" role="menuitem" href="https://pan.quark.cn/s/6606c21fa148" target="_blank" rel="noopener noreferrer"><span>夸克网盘</span><small>国内高速下载</small></a><a class="dl-item" role="menuitem" href="https://1825019863.share.123pan.cn/123pan/xdR2jv-PzyxA" target="_blank" rel="noopener noreferrer"><span>123 云盘</span><small>备用高速下载</small></a></div></div></div><a class="btn btn-ghost" href="https://github.com/NolinReid1999/CurvePlot" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div>
-</div><div class="featurepanel"><div class="feature-grid" id="feature-grid">
-<button class="feature-card" data-feature="0"><span class="feature-plus">↗</span><div class="feature-head"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M4 6h16v10H9l-5 4V6Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m8 12 3-3 2 2 3-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span><strong>AI 对话绘图</strong></div><small>用自然语言完成科研绘图和反复修改</small></button>
-<button class="feature-card" data-feature="1"><span class="feature-plus">↗</span><div class="feature-head"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M4 19h16M4 19V5M6 16c3-3 4-9 7-9 2 0 3 7 5 7 1 0 1.5-1 2-2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span><strong>丰富的曲线拟合</strong></div><small>多种拟合模型、参数分析与样条平滑</small></button>
-<button class="feature-card" data-feature="2"><span class="feature-plus">↗</span><div class="feature-head"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M5 5h14M5 10h10M5 15h14M5 20h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="18" cy="10" r="2" fill="currentColor"/><circle cx="15" cy="20" r="2" fill="currentColor"/></svg></span><strong>高效数据处理</strong></div><small>平滑、归一化、微分、积分与数据整理</small></button>
-<button class="feature-card" data-feature="3"><span class="feature-plus">↗</span><div class="feature-head"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none"><path d="M5 3v18h17M8 16l4-7 4 3 4-8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 8h2M2 12h2M2 16h2" stroke="currentColor" stroke-width="1.6"/></svg></span><strong>高级科研绘图</strong></div><small>多坐标轴、标注与精细化图表样式</small></button></div>
-<div class="feature-detail" id="feature-detail"><div class="detail-head"><div class="detail-title" id="detail-title"></div><button class="detail-close" id="detail-close" aria-label="关闭功能详情">×</button></div><p class="detail-desc" id="detail-desc"></p><div class="detail-items" id="detail-items"></div></div></div></div>
-<div class="hero-bottom"><a class="scroll-cue" href="#app">向下滑动查看更多 <svg viewBox="0 0 24 24" fill="none"><path d="M12 5v14m0 0 5-5m-5 5-5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></a><div class="hero-peek"><img src="截屏2026-11-15%2014.41.06.png" alt="Curve 软件主界面预览" /></div></div></section>
-<section class="app-section" id="app"><div class="container"><div class="section-head"><h2>你的数据，你的工作流。</h2><p>保持熟悉的桌面操作方式，把精力留给分析与发现。</p></div>
-<div class="app-mockup" id="app-mockup"><img class="mockup-base" src="界面展示/主界面.png?v=2" alt="Curve 软件主界面" /><div class="mockup-doc-tab tab-damping active" data-canvas="0" role="tab" tabindex="0" aria-label="阻尼振荡与包络"></div><div class="mockup-doc-tab tab-double" data-canvas="1" role="tab" tabindex="0" aria-label="双共振光谱"></div><div class="mockup-canvas"><img id="mockup-canvas-img" src="界面展示/阻尼振荡与包络.png?v=2" alt="Curve 绘图区展示" /></div><div class="mockup-tabs" id="mockup-tabs" role="tablist" aria-label="功能区切换"><div class="mockup-tab active" data-panel="0" role="tab" tabindex="0" aria-label="图形"></div><div class="mockup-tab" data-panel="1" role="tab" tabindex="0" aria-label="坐标轴"></div><div class="mockup-tab" data-panel="2" role="tab" tabindex="0" aria-label="计算"></div><div class="mockup-tab" data-panel="3" role="tab" tabindex="0" aria-label="拟合"></div><div class="mockup-tab" data-panel="4" role="tab" tabindex="0" aria-label="处理"></div><div class="mockup-tab" data-panel="5" role="tab" tabindex="0" aria-label="导出"></div></div><div class="mockup-panel"><img id="mockup-panel-img" src="界面展示/图形.png" alt="Curve 功能区面板" /></div></div>
-</div></section>
-<section class="ai-section" id="ai"><div class="container ai-grid"><div class="ai-copy"><h2>一句话，<br/>完成一张复杂图表。</h2><p>把绘图意图告诉 AI。CurvePlot 负责呈现结果，修改图例、坐标轴、拟合和标注都可以继续通过对话完成。</p><div class="ai-lead">支持 Codex、DeepSeek、Workbuddy 一键接入</div><div class="ai-step"><span>01</span>描述你的实验数据与图表需求</div><div class="ai-step"><span>02</span>AI 驱动 CurvePlot 绘制与修改</div><div class="ai-step"><span>03</span>检查结果并导出科研图表</div><div class="ai-step"><span>04</span>可手动继续修改与调整文件</div></div>
-<div><div class="ai-player"><video id="ai-video" muted autoplay loop playsinline preload="metadata" poster="assets/ai_poster.webp"><source src="assets/ai_demo.mp4" type="video/mp4"/>您的浏览器暂不支持视频播放。</video></div></div>
-</div></section>
-<section class="gallery-section" id="gallery"><div class="container"><div class="section-head"><h2>不止于曲线，还能表达更多。</h2><p>科研可视化，从清晰开始。</p></div><div class="gallery-stage" id="gallery-stage"><div class="gallery-grid" id="gallery-grid"></div><div class="gallery-expand" id="gallery-expand" role="dialog" aria-label="作品放大预览" aria-hidden="true"><button class="expand-close" id="expand-close" aria-label="关闭">×</button><img id="expand-img" alt="" /><div class="expand-title" id="expand-title"></div></div></div></div></section>
-</main><footer class="footer"><div class="container footer-grid"><div><div class="brand"><img class="footer-app-icon" src="图标.png" alt="Curve 图标" />Curve</div><p class="foot-slogan">让科研绘图更自由，更简单。</p><p class="foot-copy">© 2026 Curve</p></div><div class="foot-col"><div class="foot-title">关于项目</div><div class="foot-meta"><div>开发者：NolinReid</div><div>开发协作：Codex（OpenAI）</div><div>基于 Tailor • GPL-3.0-or-later • David Fokkema 与贡献者</div></div></div><div class="foot-col"><div class="qr-group"><div class="qr-card"><img src="抖音.JPG" alt="抖音二维码" /><span>抖音</span></div><div class="qr-card"><img src="小红书.JPG" alt="小红书二维码" /><span>小红书</span></div></div></div><div class="foot-col"><div class="foot-title">快速导航</div><div class="footlinks"><a href="#features">产品介绍</a><a href="#ai">AI 绘图</a><a href="#gallery">作品</a><a href="https://github.com/NolinReid1999/CurvePlot" target="_blank" rel="noopener noreferrer">GitHub ↗</a><a href="privacy.html">隐私政策</a></div></div></div></footer>
-<div class="toast" id="toast" role="status"></div>
-<script>
-const canvasImgs=['界面展示/阻尼振荡与包络.png?v=2','界面展示/双共振光谱.png'],panelImgs=['界面展示/图形.png','界面展示/坐标轴.png','界面展示/计算.png','界面展示/拟合.png','界面展示/处理.png','界面展示/导出.png'];[...canvasImgs,...panelImgs].forEach(s=>{const i=new Image();i.src=s});
-const docTabs=[...document.querySelectorAll('.mockup-doc-tab')],canvasImg=document.getElementById('mockup-canvas-img'),mockupTabsWrap=document.getElementById('mockup-tabs'),mockupTabs=[...document.querySelectorAll('.mockup-tab')],panelImg=document.getElementById('mockup-panel-img');
-let canvasIdx=0,panelIdx=0,canvasPaused=false,panelPaused=false;
-function showCanvas(i){canvasIdx=i;docTabs.forEach((t,j)=>t.classList.toggle('active',i===j));canvasImg.src=canvasImgs[i]}
-function showPanel(i){panelIdx=i;mockupTabs.forEach((t,j)=>t.classList.toggle('active',i===j));panelImg.src=panelImgs[i]}
-docTabs.forEach((t,i)=>{t.addEventListener('mouseenter',()=>{canvasPaused=true;showCanvas(i)});t.addEventListener('mouseleave',()=>canvasPaused=false);t.addEventListener('click',()=>{canvasPaused=true;showCanvas(i)});t.addEventListener('focus',()=>{canvasPaused=true;showCanvas(i)});t.addEventListener('blur',()=>canvasPaused=false)});
-mockupTabsWrap.addEventListener('mouseenter',()=>panelPaused=true);
-mockupTabsWrap.addEventListener('mouseleave',()=>panelPaused=false);
-mockupTabs.forEach((t,i)=>{t.addEventListener('mouseenter',()=>{panelPaused=true;showPanel(i)});t.addEventListener('click',()=>{panelPaused=true;showPanel(i)});t.addEventListener('focus',()=>{panelPaused=true;showPanel(i)});t.addEventListener('blur',()=>panelPaused=false)});
-setInterval(()=>{if(!canvasPaused)showCanvas((canvasIdx+1)%canvasImgs.length)},1800);
-setInterval(()=>{if(!panelPaused)showPanel((panelIdx+1)%panelImgs.length)},1400);
-const featureData=[
-{title:'AI 对话绘图',desc:'不必逐项寻找设置，把你的目标直接告诉 AI。演示以 Codex MCP 工作流为例。',items:['自然语言绘图','Codex、DeepSeek、Workbuddy 接入','多轮对话调整','自动设定坐标轴','图例与标注配置','保留可编辑图表','绘图结果导出','减少重复操作']},
-{title:'丰富的曲线拟合',desc:'从简单趋势到复杂峰型，支持研究数据的模型分析与精细调整。',items:['线性 / 多项式拟合','指数函数拟合','高斯 / 洛伦兹拟合','多峰拟合','三次平滑样条','参数与 R²','残差评估','拟合曲线叠加']},
-{title:'高效数据处理',desc:'在数据表和绘图区之间无缝衔接，处理原始实验数据。',items:['CSV / Excel 导入','数据截取与筛选','归一化','移动平均与平滑','数值微分','数值积分','峰谷查找','结果写回数据列']},
-{title:'高级科研绘图',desc:'针对论文、报告和实验展示，自由控制每一个绘图细节。',items:['上下左右四边轴','双 X / Y 坐标轴','自定义颜色与线型','精确刻度设置','图例与网格','箭头和文字标注','误差棒 / 多曲线','高清图表导出']}
-];
-const detail=document.getElementById('feature-detail');document.querySelectorAll('[data-feature]').forEach(b=>b.onclick=()=>{let f=featureData[+b.dataset.feature];document.getElementById('detail-title').textContent=f.title;document.getElementById('detail-desc').textContent=f.desc;document.getElementById('detail-items').innerHTML=f.items.map(item=>'<div class="detail-item">'+item+'</div>').join('');detail.classList.add('open')});document.getElementById('detail-close').onclick=()=>detail.classList.remove('open');
 
-const galleryItems=[
-{src:'01四轴双峰光谱.png',name:'四轴双峰光谱'},
-{src:'02高斯拟合与不确定度.png',name:'高斯拟合与不确定度'},
-{src:'03多峰拟合.png',name:'多峰拟合'},
-{src:'04加权双通道标定.png',name:'加权双通道标定'},
-{src:'05三模耦合与避免交叉.png',name:'三模耦合与避免交叉'},
-{src:'06重复测量与参考阈值.png',name:'重复测量与参考阈值'},
-{src:'07对数剂量响应.png',name:'对数剂量响应'},
-{src:'08瞬态信号平滑.png',name:'瞬态信号平滑'},
-{src:'09积分面积.png',name:'积分面积'},
-{src:'10多子图响应图谱.png',name:'多子图响应图谱'},
-{src:'11分组柱图与误差棒.png',name:'分组柱图与误差棒'},
-{src:'12三维科学曲面.png',name:'三维科学曲面'}
-];
-const gg=document.getElementById('gallery-grid');gg.innerHTML=galleryItems.map((item,i)=>`<button class="work-card" data-index="${i}" aria-label="放大 ${item.name}"><div class="work-image"><img loading="lazy" src="${item.src}" alt="${item.name}" /></div><div class="work-name"><span>${String(i+1).padStart(2,'0')} · ${item.name}</span><span>↗</span></div></button>`).join('');
-const expandEl=document.getElementById('gallery-expand'),expandImg=document.getElementById('expand-img'),expandTitle=document.getElementById('expand-title');
-function openExpand(i){const item=galleryItems[i];expandImg.src=item.src;expandImg.alt=item.name;expandTitle.textContent=String(i+1).padStart(2,'0')+' · '+item.name;expandEl.classList.add('open');expandEl.setAttribute('aria-hidden','false')}
-function closeExpand(){expandEl.classList.remove('open');expandEl.setAttribute('aria-hidden','true')}
-gg.querySelectorAll('[data-index]').forEach(b=>b.onclick=()=>openExpand(+b.dataset.index));
-document.getElementById('expand-close').onclick=closeExpand;
-const dlWraps=[...document.querySelectorAll('.dl-wrap')];function closeDlMenus(){dlWraps.forEach(w=>{w.classList.remove('open');w.querySelector('.dl-trigger').setAttribute('aria-expanded','false')})}dlWraps.forEach(w=>{const btn=w.querySelector('.dl-trigger');btn.addEventListener('click',e=>{e.stopPropagation();const willOpen=!w.classList.contains('open');closeDlMenus();if(willOpen){w.classList.add('open');btn.setAttribute('aria-expanded','true')}});w.querySelectorAll('a[role="menuitem"]').forEach(a=>a.addEventListener('click',closeDlMenus))});
-document.addEventListener('click',e=>{if(!e.target.closest('.dl-wrap'))closeDlMenus();if(expandEl.classList.contains('open')&&!expandEl.contains(e.target)&&!e.target.closest('.work-card'))closeExpand()});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeDlMenus();closeExpand();detail.classList.remove('open')}});
-const dotItems=[...document.querySelectorAll('.side-dot-item')],sections=dotItems.map(el=>document.getElementById(el.dataset.target));
-function updateActiveDot(){const vh=window.innerHeight,atBottom=vh+window.scrollY>=document.documentElement.scrollHeight-24;let activeIdx=0;if(atBottom){activeIdx=sections.length-1}else{const trigger=vh*0.42;sections.forEach((sec,i)=>{if(sec&&sec.getBoundingClientRect().top<=trigger)activeIdx=i})}dotItems.forEach((el,i)=>el.classList.toggle('active',i===activeIdx))}
-let dotTicking=false;window.addEventListener('scroll',()=>{if(!dotTicking){requestAnimationFrame(()=>{updateActiveDot();dotTicking=false});dotTicking=true}},{passive:true});window.addEventListener('resize',updateActiveDot,{passive:true});updateActiveDot();
-const videoEl=document.getElementById('ai-video');const obs=new IntersectionObserver(entries=>{for(const e of entries){if(e.isIntersecting){videoEl.play().catch(()=>{});}else videoEl.pause()}},{threshold:.2});obs.observe(videoEl);
-</script>
+  <!-- Right-edge Vertical Drafting Ruler (ArtCraft-inspired, zero top navbar) -->
+  <aside class="draft-ruler" aria-label="页面进度标尺">
+    <div class="ruler-track">
+      <div class="ruler-ticks" aria-hidden="true"></div>
+      <div class="ruler-needle" id="rulerNeedle">
+        <span class="ruler-pct" id="rulerPct">000%</span>
+      </div>
+    </div>
+    <nav class="ruler-anchors" aria-label="章节跳转">
+      <a href="#overview" class="ruler-link is-active" data-section="overview">01 概览</a>
+      <a href="#features" class="ruler-link" data-section="features">02 功能</a>
+      <a href="#interface" class="ruler-link" data-section="interface">03 界面</a>
+      <a href="#ai" class="ruler-link" data-section="ai">04 AI绘图</a>
+      <a href="#gallery" class="ruler-link" data-section="gallery">05 作品</a>
+      <a href="#about" class="ruler-link" data-section="about">06 关于</a>
+    </nav>
+  </aside>
+
+  <main class="shell">
+
+    <!-- ============================================================
+         01 / HERO — Centered Architectural Identity & Downloads
+         ============================================================ -->
+    <section id="overview" class="page page-hero">
+      <div class="hud-bar">
+        <span class="hud-label">01 / CURVE · 绘弦</span>
+        <span class="hud-label hud-muted">V2.5.0 · MACOS &amp; WINDOWS · GPL-3.0</span>
+      </div>
+
+      <div class="hero-stage">
+        <span class="tick tick-tl" aria-hidden="true"></span>
+        <span class="tick tick-tr" aria-hidden="true"></span>
+        <span class="tick tick-bl" aria-hidden="true"></span>
+        <span class="tick tick-br" aria-hidden="true"></span>
+
+        <div class="hero-core">
+          <div class="hero-icon-wrap">
+            <img src="./assets/app-icon.png" alt="Curve 绘弦应用图标" class="hero-icon" width="96" height="96" />
+          </div>
+
+          <p class="hero-eyebrow hud-label">SCIENTIFIC PLOTTING, SIMPLIFIED · V2.5.0</p>
+
+          <h1 class="hero-title">
+            <span class="title-en">Curve</span><span class="title-sep" aria-hidden="true">·</span><span class="title-zh">绘弦</span>
+          </h1>
+
+          <p class="hero-lead">让科研绘图更自由，更简单。</p>
+          <p class="hero-desc">
+            面向现代科研工作流的桌面绘图与数据分析工具——集成 AI 对话绘图、多模型曲线拟合、高效数据处理与出版级精细图表定制。
+          </p>
+
+          <div class="hero-cta-stack">
+            <div class="hero-actions">
+              <!-- macOS Download Dropdown -->
+              <div class="dl-wrap">
+                <button type="button" class="btn btn-primary dl-trigger" aria-label="下载 macOS 版" aria-expanded="false" aria-haspopup="menu">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"/></svg>
+                  <span>下载 macOS</span>
+                  <span class="dl-caret" aria-hidden="true">▾</span>
+                </button>
+                <div class="dl-menu" role="menu" aria-label="macOS 下载渠道">
+                  <div class="dl-menu-head hud-label">MACOS CHANNELS</div>
+                  <a class="dl-item" role="menuitem" href="https://github.com/NolinReid1999/CurvePlot/releases/latest" target="_blank" rel="noopener noreferrer">
+                    <span>GitHub Releases</span>
+                    <small>官方发布页 ↗</small>
+                  </a>
+                  <a class="dl-item" role="menuitem" href="https://pan.quark.cn/s/ebe9094b2cdc" target="_blank" rel="noopener noreferrer">
+                    <span>夸克网盘</span>
+                    <small>国内高速下载 ↗</small>
+                  </a>
+                  <a class="dl-item" role="menuitem" href="https://1825019863.share.123pan.cn/123pan/xdR2jv-dKPxA" target="_blank" rel="noopener noreferrer">
+                    <span>123 云盘</span>
+                    <small>备用高速下载 ↗</small>
+                  </a>
+                </div>
+              </div>
+
+              <!-- Windows Download Dropdown -->
+              <div class="dl-wrap">
+                <button type="button" class="btn btn-primary dl-trigger" aria-label="下载 Windows 版" aria-expanded="false" aria-haspopup="menu">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 3h8.5v8.5H3V3zm9.5 0H21v8.5h-8.5V3zM3 12.5h8.5V21H3v-8.5zm9.5 0H21V21h-8.5v-8.5z"/></svg>
+                  <span>下载 Windows</span>
+                  <span class="dl-caret" aria-hidden="true">▾</span>
+                </button>
+                <div class="dl-menu" role="menu" aria-label="Windows 下载渠道">
+                  <div class="dl-menu-head hud-label">WINDOWS CHANNELS</div>
+                  <a class="dl-item" role="menuitem" href="https://apps.microsoft.com/detail/9N61QQCWCN94" target="_blank" rel="noopener noreferrer">
+                    <span>Microsoft Store</span>
+                    <small>微软商店 ↗</small>
+                  </a>
+                  <a class="dl-item" role="menuitem" href="https://github.com/NolinReid1999/CurvePlot/releases/latest" target="_blank" rel="noopener noreferrer">
+                    <span>GitHub Releases</span>
+                    <small>官方发布页 ↗</small>
+                  </a>
+                  <a class="dl-item" role="menuitem" href="https://pan.quark.cn/s/6606c21fa148" target="_blank" rel="noopener noreferrer">
+                    <span>夸克网盘</span>
+                    <small>国内高速下载 ↗</small>
+                  </a>
+                  <a class="dl-item" role="menuitem" href="https://1825019863.share.123pan.cn/123pan/xdR2jv-PzyxA" target="_blank" rel="noopener noreferrer">
+                    <span>123 云盘</span>
+                    <small>备用高速下载 ↗</small>
+                  </a>
+                </div>
+              </div>
+
+              <a href="https://github.com/NolinReid1999/CurvePlot" target="_blank" rel="noopener noreferrer" class="btn btn-outline">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.93c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11.02 11.02 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.11 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.13v3.16c0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+                <span>GitHub ↗</span>
+              </a>
+
+              <button type="button" class="btn btn-outline btn-icon-only" id="themeToggleTop" title="切换浅色纸面 / 深色蓝图主题" aria-label="切换明暗主题">
+                <svg class="icon-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                <svg class="icon-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+              </button>
+            </div>
+
+            <a href="../noliverse/index.html" class="btn btn-outline btn-noliniverse">
+              <span class="noliniverse-dot" aria-hidden="true"></span>
+              <span>Welcome to Noliniverse</span>
+              <span class="noliniverse-arrow" aria-hidden="true">↗</span>
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Segmented bottom architectural spec bar -->
+      <div class="spec-strip">
+        <div class="spec-cell">
+          <span class="spec-key hud-label">VERSION &amp; LICENSE</span>
+          <span class="spec-val">V2.5.0 · GPL-3.0-or-later 开源</span>
+        </div>
+        <div class="spec-cell">
+          <span class="spec-key hud-label">PLATFORMS</span>
+          <span class="spec-val">macOS · Windows（含微软商店）</span>
+        </div>
+        <div class="spec-cell">
+          <span class="spec-key hud-label">AI PROTOCOL</span>
+          <span class="spec-val">本地 MCP · Codex / DeepSeek / Workbuddy</span>
+        </div>
+        <div class="spec-cell">
+          <span class="spec-key hud-label">DATA PRIVACY</span>
+          <span class="spec-val">100% 本地离线运算 · 零遥测上传</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         02 / CORE FEATURES — ArtCraft 2x2 Seamless Expandable Grid
+         ============================================================ -->
+    <section id="features" class="page">
+      <div class="hud-bar">
+        <span class="hud-label">02 / 核心功能</span>
+        <span class="hud-label hud-muted">FOUR MODULES · CLICK TO EXPAND</span>
+      </div>
+
+      <div class="section-intro">
+        <h2 class="section-title">从原始实验数据到出版级图表，<span class="accent-ink">一站闭环</span>。</h2>
+        <p class="section-sub">点击下方任意功能模块，展开查看完整的细分特性清单。</p>
+      </div>
+
+      <div class="lineup-grid">
+        <!-- Feature 01 -->
+        <details class="craft-card feature-card" style="--app:#2f7bf5; --app-ink:#1659c4;">
+          <summary class="card-summary">
+            <div class="card-bar"></div>
+            <div class="card-head">
+              <div class="card-head-left">
+                <span class="card-num">01</span>
+                <span class="hud-label card-cat">AI CONVERSATIONAL PLOTTING</span>
+              </div>
+              <span class="card-expand-indicator hud-label" aria-hidden="true">
+                <span class="expand-text-closed">展开 +</span>
+                <span class="expand-text-open">收起 ×</span>
+              </span>
+            </div>
+            <div class="card-face">
+              <div class="card-title-row">
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none"><path d="M4 6h16v10H9l-5 4V6Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m8 12 3-3 2 2 3-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                </span>
+                <h3 class="card-title"><span>AI </span><span class="card-title-accent">对话绘图</span></h3>
+              </div>
+              <p class="card-lead">用自然语言完成科研绘图和反复修改</p>
+            </div>
+          </summary>
+          <div class="card-drawer">
+            <p class="card-desc">不必逐项寻找设置，把你的目标直接告诉 AI。演示以 Codex MCP 工作流为例。</p>
+            <ul class="spec-checklist">
+              <li>自然语言绘图</li>
+              <li>Codex、DeepSeek、Workbuddy 接入</li>
+              <li>多轮对话调整</li>
+              <li>自动设定坐标轴</li>
+              <li>图例与标注配置</li>
+              <li>保留可编辑图表</li>
+              <li>绘图结果导出</li>
+              <li>减少重复操作</li>
+            </ul>
+          </div>
+        </details>
+
+        <!-- Feature 02 -->
+        <details class="craft-card feature-card" style="--app:#e8573f; --app-ink:#b83a24;">
+          <summary class="card-summary">
+            <div class="card-bar"></div>
+            <div class="card-head">
+              <div class="card-head-left">
+                <span class="card-num">02</span>
+                <span class="hud-label card-cat">NONLINEAR CURVE FITTING</span>
+              </div>
+              <span class="card-expand-indicator hud-label" aria-hidden="true">
+                <span class="expand-text-closed">展开 +</span>
+                <span class="expand-text-open">收起 ×</span>
+              </span>
+            </div>
+            <div class="card-face">
+              <div class="card-title-row">
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none"><path d="M4 19h16M4 19V5M6 16c3-3 4-9 7-9 2 0 3 7 5 7 1 0 1.5-1 2-2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                </span>
+                <h3 class="card-title"><span>丰富的</span><span class="card-title-accent">曲线拟合</span></h3>
+              </div>
+              <p class="card-lead">多种拟合模型、参数分析与样条平滑</p>
+            </div>
+          </summary>
+          <div class="card-drawer">
+            <p class="card-desc">从简单趋势到复杂峰型，支持研究数据的模型分析与精细调整。</p>
+            <ul class="spec-checklist">
+              <li>线性 / 多项式拟合</li>
+              <li>指数函数拟合</li>
+              <li>高斯 / 洛伦兹拟合</li>
+              <li>多峰拟合</li>
+              <li>三次平滑样条</li>
+              <li>参数与 R²</li>
+              <li>残差评估</li>
+              <li>拟合曲线叠加</li>
+            </ul>
+          </div>
+        </details>
+
+        <!-- Feature 03 -->
+        <details class="craft-card feature-card" style="--app:#16a34a; --app-ink:#117a37;">
+          <summary class="card-summary">
+            <div class="card-bar"></div>
+            <div class="card-head">
+              <div class="card-head-left">
+                <span class="card-num">03</span>
+                <span class="hud-label card-cat">DATA PROCESSING</span>
+              </div>
+              <span class="card-expand-indicator hud-label" aria-hidden="true">
+                <span class="expand-text-closed">展开 +</span>
+                <span class="expand-text-open">收起 ×</span>
+              </span>
+            </div>
+            <div class="card-face">
+              <div class="card-title-row">
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none"><path d="M5 5h14M5 10h10M5 15h14M5 20h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="18" cy="10" r="2" fill="currentColor"/><circle cx="15" cy="20" r="2" fill="currentColor"/></svg>
+                </span>
+                <h3 class="card-title"><span>高效</span><span class="card-title-accent">数据处理</span></h3>
+              </div>
+              <p class="card-lead">平滑、归一化、微分、积分与数据整理</p>
+            </div>
+          </summary>
+          <div class="card-drawer">
+            <p class="card-desc">在数据表和绘图区之间无缝衔接，处理原始实验数据。</p>
+            <ul class="spec-checklist">
+              <li>CSV / Excel 导入</li>
+              <li>数据截取与筛选</li>
+              <li>归一化</li>
+              <li>移动平均与平滑</li>
+              <li>数值微分</li>
+              <li>数值积分</li>
+              <li>峰谷查找</li>
+              <li>结果写回数据列</li>
+            </ul>
+          </div>
+        </details>
+
+        <!-- Feature 04 -->
+        <details class="craft-card feature-card" style="--app:#7c3aed; --app-ink:#6328d9;">
+          <summary class="card-summary">
+            <div class="card-bar"></div>
+            <div class="card-head">
+              <div class="card-head-left">
+                <span class="card-num">04</span>
+                <span class="hud-label card-cat">PUBLICATION PLOTTING</span>
+              </div>
+              <span class="card-expand-indicator hud-label" aria-hidden="true">
+                <span class="expand-text-closed">展开 +</span>
+                <span class="expand-text-open">收起 ×</span>
+              </span>
+            </div>
+            <div class="card-face">
+              <div class="card-title-row">
+                <span class="card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none"><path d="M5 3v18h17M8 16l4-7 4 3 4-8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 8h2M2 12h2M2 16h2" stroke="currentColor" stroke-width="1.6"/></svg>
+                </span>
+                <h3 class="card-title"><span>高级</span><span class="card-title-accent">科研绘图</span></h3>
+              </div>
+              <p class="card-lead">多坐标轴、标注与精细化图表样式</p>
+            </div>
+          </summary>
+          <div class="card-drawer">
+            <p class="card-desc">针对论文、报告和实验展示，自由控制每一个绘图细节。</p>
+            <ul class="spec-checklist">
+              <li>上下左右四边轴</li>
+              <li>双 X / Y 坐标轴</li>
+              <li>自定义颜色与线型</li>
+              <li>精确刻度设置</li>
+              <li>图例与网格</li>
+              <li>箭头和文字标注</li>
+              <li>误差棒 / 多曲线</li>
+              <li>高清图表导出</li>
+            </ul>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         03 / INTERACTIVE WORKBENCH — Live Mockup Tab & Panel Switcher
+         ============================================================ -->
+    <section id="interface" class="page">
+      <div class="hud-bar">
+        <span class="hud-label">03 / 软件界面</span>
+        <span class="hud-label hud-muted">INTERACTIVE WORKBENCH · CLICK OR HOVER TABS</span>
+      </div>
+
+      <div class="section-intro">
+        <h2 class="section-title">你的数据，你的<span class="accent-ink">工作流</span>。</h2>
+        <p class="section-sub">保持熟悉的桌面操作方式，把精力留给分析与发现。悬停或点击界面内的文档标签与右侧功能区，实时预览六个核心工作面板。</p>
+      </div>
+
+      <!-- Architectural Control Bar synced with interactive mockup -->
+      <div class="workbench-toolbar">
+        <div class="wb-group" role="tablist" aria-label="切换示例画布">
+          <span class="wb-label hud-label">CANVAS</span>
+          <button type="button" class="wb-btn is-active" data-wb-canvas="0" role="tab" aria-selected="true">01 阻尼振荡与包络</button>
+          <button type="button" class="wb-btn" data-wb-canvas="1" role="tab" aria-selected="false">02 双共振光谱</button>
+        </div>
+
+        <div class="wb-group" role="tablist" aria-label="切换右侧功能面板">
+          <span class="wb-label hud-label">PANEL</span>
+          <button type="button" class="wb-btn is-active" data-wb-panel="0" role="tab" aria-selected="true">图形</button>
+          <button type="button" class="wb-btn" data-wb-panel="1" role="tab" aria-selected="false">坐标轴</button>
+          <button type="button" class="wb-btn" data-wb-panel="2" role="tab" aria-selected="false">计算</button>
+          <button type="button" class="wb-btn" data-wb-panel="3" role="tab" aria-selected="false">拟合</button>
+          <button type="button" class="wb-btn" data-wb-panel="4" role="tab" aria-selected="false">处理</button>
+          <button type="button" class="wb-btn" data-wb-panel="5" role="tab" aria-selected="false">导出</button>
+        </div>
+
+        <button type="button" class="wb-cycle-btn hud-label" id="wbCycleToggle" aria-pressed="true">
+          <span class="cycle-dot" aria-hidden="true"></span>
+          <span id="wbCycleText">AUTO CYCLE · ON</span>
+        </button>
+      </div>
+
+      <!-- Interactive Pixel-Calibrated App Mockup -->
+      <div class="workbench-stage">
+        <div class="app-mockup" id="appMockup">
+          <img class="mockup-base" src="./assets/interface/主界面.png" alt="Curve 软件主界面" />
+          <div class="mockup-doc-tab tab-damping active" data-canvas="0" role="tab" tabindex="0" aria-label="阻尼振荡与包络"></div>
+          <div class="mockup-doc-tab tab-double" data-canvas="1" role="tab" tabindex="0" aria-label="双共振光谱"></div>
+          <div class="mockup-canvas">
+            <img id="mockupCanvasImg" src="./assets/interface/阻尼振荡与包络.png" alt="Curve 绘图区展示" />
+          </div>
+          <div class="mockup-tabs" id="mockupTabs" role="tablist" aria-label="功能区切换">
+            <div class="mockup-tab active" data-panel="0" role="tab" tabindex="0" aria-label="图形"></div>
+            <div class="mockup-tab" data-panel="1" role="tab" tabindex="0" aria-label="坐标轴"></div>
+            <div class="mockup-tab" data-panel="2" role="tab" tabindex="0" aria-label="计算"></div>
+            <div class="mockup-tab" data-panel="3" role="tab" tabindex="0" aria-label="拟合"></div>
+            <div class="mockup-tab" data-panel="4" role="tab" tabindex="0" aria-label="处理"></div>
+            <div class="mockup-tab" data-panel="5" role="tab" tabindex="0" aria-label="导出"></div>
+          </div>
+          <div class="mockup-panel">
+            <img id="mockupPanelImg" src="./assets/interface/图形.png" alt="Curve 功能区面板" />
+          </div>
+        </div>
+      </div>
+
+      <div class="workbench-meta">
+        <span class="hud-label" id="wbStatus">CANVAS 01 / 阻尼振荡与包络 · PANEL 01 / 图形</span>
+        <span class="hud-label hud-faint">DIRECTLY HOVER OR CLICK TABS ABOVE</span>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         04 / AI CONVERSATIONAL PLOTTING — MCP Workflow & Live Demo
+         ============================================================ -->
+    <section id="ai" class="page">
+      <div class="hud-bar">
+        <span class="hud-label">04 / AI 对话绘图</span>
+        <span class="hud-label hud-muted">LOCAL MCP · CODEX · DEEPSEEK · WORKBUDDY</span>
+      </div>
+
+      <div class="ai-split">
+        <!-- Left narrative & 4-step protocol -->
+        <div class="ai-panel">
+          <div class="ai-intro">
+            <span class="hud-label hud-muted">CONVERSATIONAL SCIENTIFIC PLOTTING</span>
+            <h2 class="ai-title">一句话，<br />完成一张<span class="accent-ink">复杂图表</span>。</h2>
+            <p class="ai-desc">
+              把绘图意图告诉 AI。CurvePlot 负责呈现结果，修改图例、坐标轴、拟合和标注都可以继续通过对话完成。
+            </p>
+            <div class="ai-mcp-badge">
+              <span class="mcp-dot" aria-hidden="true"></span>
+              <span>支持 Codex、DeepSeek、Workbuddy 一键接入</span>
+            </div>
+          </div>
+
+          <ol class="ai-steps">
+            <li class="ai-step-row">
+              <span class="step-num hud-label">01</span>
+              <span class="step-text">描述你的实验数据与图表需求</span>
+            </li>
+            <li class="ai-step-row">
+              <span class="step-num hud-label">02</span>
+              <span class="step-text">AI 驱动 CurvePlot 绘制与修改</span>
+            </li>
+            <li class="ai-step-row">
+              <span class="step-num hud-label">03</span>
+              <span class="step-text">检查结果并导出科研图表</span>
+            </li>
+            <li class="ai-step-row">
+              <span class="step-num hud-label">04</span>
+              <span class="step-text">可手动继续修改与调整文件</span>
+            </li>
+          </ol>
+        </div>
+
+        <!-- Right framed video stage -->
+        <div class="ai-stage">
+          <div class="video-well">
+            <video id="aiVideo" muted autoplay loop playsinline preload="metadata" poster="./assets/ai_poster.webp">
+              <source src="./assets/ai_demo.mp4" type="video/mp4" />
+              您的浏览器暂不支持视频播放。
+            </video>
+          </div>
+          <div class="video-meta">
+            <span class="hud-label">DEMO · CODEX MCP LIVE PLOTTING</span>
+            <div class="video-controls">
+              <button type="button" class="video-ctrl-btn hud-label" id="videoPlayToggle">PAUSE</button>
+              <button type="button" class="video-ctrl-btn hud-label" id="videoRestart">REPLAY ↺</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================
+         05 / SCIENTIFIC GALLERY — 12 Plates 4-Column Hairline Matrix
+         ============================================================ -->
+    <section id="gallery" class="page">
+      <div class="hud-bar">
+        <span class="hud-label">05 / 作品图谱</span>
+        <span class="hud-label hud-muted">TWELVE SCIENTIFIC PLATES · CLICK TO INSPECT</span>
+      </div>
+
+      <div class="section-intro">
+        <h2 class="section-title">不止于曲线，还能<span class="accent-ink">表达更多</span>。</h2>
+        <p class="section-sub">科研可视化，从清晰开始。涵盖光谱分析、误差统计、对数剂量响应、多子图排版与三维科学曲面，点击样张可放大检视。</p>
+      </div>
+
+      <div class="gallery-grid" id="galleryGrid"></div>
+    </section>
+
+    <!-- ============================================================
+         06 / ABOUT, COMMUNITY & FOOTER
+         ============================================================ -->
+    <section id="about" class="page page-footer">
+      <div class="hud-bar">
+        <span class="hud-label">06 / 关于与致谢</span>
+        <span class="hud-label hud-muted">OPEN SOURCE · COMMUNITY · PRIVACY</span>
+      </div>
+
+      <div class="footer-grid">
+        <!-- Column 1: About & Credits -->
+        <div class="footer-cell">
+          <span class="hud-label cell-kicker">01 / ABOUT CURVE</span>
+          <h3 class="footer-heading">关于 Curve — 绘弦</h3>
+          <dl class="about-list">
+            <div class="about-row">
+              <dt class="hud-label">DEVELOPER</dt>
+              <dd>NolinReid</dd>
+            </div>
+            <div class="about-row">
+              <dt class="hud-label">CO-DEVELOPED</dt>
+              <dd>Codex（OpenAI）</dd>
+            </div>
+            <div class="about-row">
+              <dt class="hud-label">BASED ON</dt>
+              <dd>Tailor · David Fokkema 与贡献者</dd>
+            </div>
+            <div class="about-row">
+              <dt class="hud-label">LICENSE</dt>
+              <dd class="mono-val">GPL-3.0-or-later</dd>
+            </div>
+            <div class="about-row">
+              <dt class="hud-label">VERSION</dt>
+              <dd class="mono-val">V2.5.0</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- Column 2: Social & QR Channels -->
+        <div class="footer-cell">
+          <span class="hud-label cell-kicker">02 / COMMUNITY</span>
+          <h3 class="footer-heading">关注动态与教程</h3>
+          <p class="footer-text">扫码关注抖音与小红书账号，获取版本更新动态、AI 绘图工作流演示及科研配色案例。</p>
+          <div class="qr-grid">
+            <figure class="qr-box">
+              <div class="qr-img-wrap">
+                <img src="./assets/qr-douyin.jpg" alt="Curve 抖音二维码" loading="lazy" />
+              </div>
+              <figcaption class="hud-label">DOUYIN · 抖音</figcaption>
+            </figure>
+            <figure class="qr-box">
+              <div class="qr-img-wrap">
+                <img src="./assets/qr-xiaohongshu.jpg" alt="Curve 小红书二维码" loading="lazy" />
+              </div>
+              <figcaption class="hud-label">REDNOTE · 小红书</figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <!-- Column 3: Privacy & Quick Navigation -->
+        <div class="footer-cell">
+          <span class="hud-label cell-kicker">03 / PRIVACY &amp; NAVIGATION</span>
+          <h3 class="footer-heading">隐私承诺与导航</h3>
+          <p class="footer-text">
+            核心绘图、拟合与工程管理均在<strong>本机完全离线运行</strong>，无第三方统计与广告 SDK；AI 接入采用可选本地 <code>stdio</code> MCP 服务。
+          </p>
+          <nav class="footer-links" aria-label="快速导航">
+            <a href="#features" class="footer-link-row">
+              <span>产品核心功能</span>
+              <span class="hud-label">02 ↗</span>
+            </a>
+            <a href="#interface" class="footer-link-row">
+              <span>交互式软件界面</span>
+              <span class="hud-label">03 ↗</span>
+            </a>
+            <a href="#ai" class="footer-link-row">
+              <span>AI 对话绘图工作流</span>
+              <span class="hud-label">04 ↗</span>
+            </a>
+            <a href="#gallery" class="footer-link-row">
+              <span>12 组科研作品图谱</span>
+              <span class="hud-label">05 ↗</span>
+            </a>
+            <a href="https://github.com/NolinReid1999/CurvePlot" target="_blank" rel="noopener noreferrer" class="footer-link-row">
+              <span>GitHub 开源仓库</span>
+              <span class="hud-label">REPO ↗</span>
+            </a>
+            <a href="./privacy.html" class="footer-link-row footer-link-accent">
+              <span>完整隐私政策（中 / EN）</span>
+              <span class="hud-label">POLICY ↗</span>
+            </a>
+          </nav>
+        </div>
+      </div>
+
+      <footer class="bottom-bar">
+        <div class="bottom-brand">
+          <img src="./assets/app-icon.png" alt="" width="20" height="20" class="bottom-icon" />
+          <span class="hud-label">© 2026 CURVE · 绘弦 — 让科研绘图更自由，更简单。</span>
+        </div>
+        <div class="bottom-right">
+          <span class="hud-label hud-faint">GPL-3.0-OR-LATER · LOCAL-FIRST · ZERO TRACKING</span>
+          <button type="button" class="theme-chip hud-label" id="themeToggleBottom">切换深色蓝图</button>
+        </div>
+      </footer>
+    </section>
+
+  </main>
+
+  <!-- Minimal Architectural Lightbox with Prev/Next Gallery Navigation -->
+  <div class="lightbox" id="lightbox" aria-hidden="true" role="dialog" aria-label="图表大图预览">
+    <div class="lightbox-frame">
+      <div class="lightbox-bar">
+        <span class="hud-label" id="lightboxCaption">PREVIEW</span>
+        <div class="lightbox-actions">
+          <button type="button" class="lightbox-btn hud-label" id="lightboxPrev" aria-label="上一张" hidden>← PREV</button>
+          <button type="button" class="lightbox-btn hud-label" id="lightboxNext" aria-label="下一张" hidden>NEXT →</button>
+          <button type="button" class="lightbox-btn hud-label" id="lightboxClose">ESC / 关闭 ×</button>
+        </div>
+      </div>
+      <div class="lightbox-stage">
+        <img id="lightboxImg" src="" alt="" />
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
 </body>
 </html>
