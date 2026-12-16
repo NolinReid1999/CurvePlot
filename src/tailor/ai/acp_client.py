@@ -353,13 +353,23 @@ class AcpManager(QtCore.QObject):
         self.stateChanged.emit()
 
     def _curve_mcp_server_spec(self) -> dict:
-        from tailor.ai.client_setup import default_output, server_command
+        from tailor.ai.client_setup import ConnectionError as SetupConnectionError, default_output, server_command
         from tailor.ai_access_page import OUTPUT_KEY
         from tailor.app_preferences import preferences
 
         output = Path(str(preferences().store.value(OUTPUT_KEY, str(default_output()))))
         output.mkdir(parents=True, exist_ok=True)
-        cmd = server_command(output)
+        try:
+            cmd = server_command(output)
+        except SetupConnectionError:
+            if getattr(sys, "frozen", False) and sys.platform == "win32":
+                sibling = Path(sys.executable).with_name("curveplot-mcp.exe")
+                if sibling.is_file():
+                    cmd = [str(sibling), "--allow-local-files", "--output-dir", str(output)]
+                else:
+                    raise
+            else:
+                raise
         env_list = []
         if sys.platform == "win32":
             env_list.append({"name": "PYTHONIOENCODING", "value": "utf-8"})

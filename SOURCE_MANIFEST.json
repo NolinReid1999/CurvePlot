@@ -34,7 +34,7 @@
   "src/tailor/advanced_plotting.py": "48590547e714508b6f6df9ff9069cbf550c832874ce6d334e471c62fa255c8c2",
   "src/tailor/advanced_ui.py": "eaadb26801e21742e34d05de7b7aa6b1180271c99505dd03a51a6443450e8d9d",
   "src/tailor/ai/__init__.py": "841516fedff083a5b5cab0d003b1864f326214e29ae713bbf091bc34390e4cb8",
-  "src/tailor/ai/acp_client.py": "ab06d3fd74bfee15ac8623dff1ae064208170dbe2a549f69f71b8463084c742c",
+  "src/tailor/ai/acp_client.py": "1e76d36ff610546c711871e400bc57d7d6fb7da23a0db3fc4968e123dd936d38",
   "src/tailor/ai/acp_guides.py": "7ac0cc51a08feae924d8e9fe55b2e7143d6d853fbd8a5cabfc6eeb5a438fcc65",
   "src/tailor/ai/analysis_contracts.py": "e7d076271758b547fea8b735e523368918013f38810d111dc5fc8ab3a51b80e5",
   "src/tailor/ai/analysis_work.py": "1a72789bbda53a8b525b6a33de65b4e4f171efb0b837d1b71ae7c4ab88ed317b",
