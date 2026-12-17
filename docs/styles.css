@@ -285,14 +285,14 @@ code {
   z-index: 25;
 }
 
-.btn-noliniverse {
+.btn-noliverse {
   width: 100%;
   letter-spacing: 0.09em;
   position: relative;
   z-index: 1;
 }
 
-.noliniverse-dot {
+.noliverse-dot {
   width: 6px;
   height: 6px;
   background: var(--accent);
@@ -300,18 +300,18 @@ code {
   transition: background-color 0.16s ease;
 }
 
-.noliniverse-arrow {
+.noliverse-arrow {
   color: var(--faint);
   transition: transform 0.16s ease, color 0.16s ease;
 }
 
-.btn-noliniverse:hover {
+.btn-noliverse:hover {
   border-color: var(--ink-strong);
   background: var(--bg-sunken);
   color: var(--ink-strong);
 }
 
-.btn-noliniverse:hover .noliniverse-arrow {
+.btn-noliverse:hover .noliverse-arrow {
   color: var(--accent-ink);
   transform: translate(2px, -2px);
 }
