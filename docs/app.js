@@ -60,6 +60,143 @@
   });
 
   // =========================================================================
+  // Dynamic GitHub Release Direct Download Resolver (.dmg / .exe)
+  // Always resolves the latest .dmg and .exe regardless of filename or tag
+  // =========================================================================
+  const REPO_API = "https://api.github.com/repos/NolinReid1999/CurvePlot";
+  const RELEASE_FALLBACK_URL = "https://github.com/NolinReid1999/CurvePlot/releases/latest";
+  const RELEASE_CACHE_KEY = "curve-release-assets-v1";
+  const RELEASE_CACHE_TTL = 5 * 60 * 1000;
+
+  function pickAssetFromRelease(release, platform) {
+    const assets = Array.isArray(release?.assets) ? release.assets : [];
+    const ext = platform === "macos" ? ".dmg" : ".exe";
+    const candidates = assets.filter(
+      (a) => typeof a?.name === "string" && a.name.toLowerCase().endsWith(ext) && a.browser_download_url
+    );
+    if (!candidates.length) return null;
+
+    const score = (name) => {
+      const n = name.toLowerCase();
+      if (platform === "macos") {
+        if (n.includes("universal")) return 3;
+        if (n.includes("arm64") || n.includes("aarch64") || n.includes("apple")) return 2;
+        return 1;
+      }
+      let s = 1;
+      if (n.includes("setup") || n.includes("installer")) s += 2;
+      if (n.includes("x64") || n.includes("win64") || n.includes("amd64")) s += 1;
+      return s;
+    };
+
+    candidates.sort((a, b) => score(b.name) - score(a.name));
+    const best = candidates[0];
+    return {
+      url: best.browser_download_url,
+      name: best.name,
+      tag: release.tag_name || ""
+    };
+  }
+
+  async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const res = await fetch(url, {
+        headers: { Accept: "application/vnd.github+json" },
+        signal: controller?.signal
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (_) {
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function resolveLatestReleaseAssets() {
+    try {
+      const raw = sessionStorage.getItem(RELEASE_CACHE_KEY);
+      if (raw) {
+        const cached = JSON.parse(raw);
+        if (cached && Date.now() - cached.ts < RELEASE_CACHE_TTL && (cached.macos || cached.windows)) {
+          return cached;
+        }
+      }
+    } catch (_) {}
+
+    const result = { macos: null, windows: null, ts: Date.now() };
+    const latest = await fetchJsonWithTimeout(`${REPO_API}/releases/latest`);
+    if (latest) {
+      result.macos = pickAssetFromRelease(latest, "macos");
+      result.windows = pickAssetFromRelease(latest, "windows");
+    }
+
+    // If a single-platform release omitted the other installer, scan recent stable releases
+    if (!result.macos || !result.windows) {
+      const list = await fetchJsonWithTimeout(`${REPO_API}/releases?per_page=10`);
+      if (Array.isArray(list)) {
+        const stable = list.filter((r) => r && !r.draft && !r.prerelease);
+        const pool = stable.length ? stable : list.filter((r) => r && !r.draft);
+        for (const rel of pool) {
+          if (!result.macos) result.macos = pickAssetFromRelease(rel, "macos");
+          if (!result.windows) result.windows = pickAssetFromRelease(rel, "windows");
+          if (result.macos && result.windows) break;
+        }
+      }
+    }
+
+    if (result.macos || result.windows) {
+      try { sessionStorage.setItem(RELEASE_CACHE_KEY, JSON.stringify(result)); } catch (_) {}
+    }
+    return result;
+  }
+
+  const releaseLinks = Array.from(document.querySelectorAll("a[data-release-platform]"));
+  let releaseResolved = false;
+
+  function applyResolvedAsset(link, asset) {
+    if (!asset?.url) return;
+    link.href = asset.url;
+    link.setAttribute("download", asset.name || "");
+    link.removeAttribute("target");
+    link.removeAttribute("rel");
+    link.dataset.resolved = "true";
+    link.title = asset.tag ? `${asset.name} (${asset.tag})` : asset.name;
+  }
+
+  const releasePromise = releaseLinks.length
+    ? resolveLatestReleaseAssets().then((assets) => {
+        releaseResolved = true;
+        releaseLinks.forEach((link) => {
+          const platform = link.dataset.releasePlatform;
+          if (platform && assets[platform]) {
+            applyResolvedAsset(link, assets[platform]);
+          }
+        });
+        return assets;
+      })
+    : Promise.resolve(null);
+
+  releaseLinks.forEach((link) => {
+    link.addEventListener("click", async (e) => {
+      if (link.dataset.resolved === "true") return;
+      if (releaseResolved) return;
+      e.preventDefault();
+      const assets = await releasePromise;
+      const platform = link.dataset.releasePlatform;
+      const resolved = platform && assets?.[platform];
+      if (resolved?.url) {
+        applyResolvedAsset(link, resolved);
+        window.location.assign(resolved.url);
+      } else {
+        window.open(RELEASE_FALLBACK_URL, "_blank", "noopener,noreferrer");
+      }
+    });
+  });
+
+  // =========================================================================
   // Section 03 — Interactive Workbench Mockup + Synced Control Strip
   // =========================================================================
   const canvasEntries = [
