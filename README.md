@@ -34,7 +34,7 @@
 
 > [!IMPORTANT]
 > ### 🌐 [前往 CurvePlot（Curve · 绘弦）官方网站 ↗](https://nolinreid1999.github.io/CurvePlot/)
-> ### 🪟 [Windows 用户强烈建议使用 Microsoft Store 微软商店版 ↗](https://apps.microsoft.com/detail/9N61QQCWCN94)
+> ### 🪟 [Windows 建议使用 Microsoft Store 微软商店版 ↗](https://apps.microsoft.com/detail/9N61QQCWCN94)
 >
 > - **官方主页**：查看交互式软件界面体验、AI 绘图演示视频、12 组高清科研作品图谱与多渠道直链下载 → **[https://nolinreid1999.github.io/CurvePlot/](https://nolinreid1999.github.io/CurvePlot/)**
 > - **Windows 优先推荐微软商店版**：建议通过 **[Microsoft Store](https://apps.microsoft.com/detail/9N61QQCWCN94)** 安装——一键可信部署、免系统「未知发布者」拦截、微软商店自动推送更新，并随包提供 `curveplot-mcp.exe` 执行别名方便 AI 客户端直连；独立 `.exe` 安装包仅作为离线 / 备用渠道。
